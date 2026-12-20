@@ -8,81 +8,104 @@
 </head>
 <body>
   <div class="app">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark">CS</div>
-        <div>
-          <h1>
-            Crypto Signal Terminal
-            <span class="live-pill"><span class="pulse-dot"></span>24/7 Cloud Auto</span>
-          </h1>
-          <p>Autonomous Spot-Only Engine • CRT Scalp • Session FVG • Daily Fib+FVG • Pump Intelligence</p>
+    <!-- Sky-Blue Hero Section (inspired by clean modern Bento SaaS aesthetic) -->
+    <div class="hero-shell">
+      <header class="topbar">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
+              <polyline points="16 7 22 7 22 13" />
+            </svg>
+          </div>
+          <span class="brand-title">SignalPulse</span>
+        </div>
+
+        <nav class="hero-nav" aria-label="Quick actions">
+          <button class="nav-link" id="openGuideBtn" type="button">Strategy Guide</button>
+          <button class="nav-link" id="exportCsvBtn" type="button">Export CSV</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button class="btn btn-refresh" id="refreshBtn" type="button" aria-label="Refresh dashboard data">
+            <span class="refresh-label">Refresh</span>
+            <span class="refresh-circle" aria-hidden="true">
+              <svg class="refresh-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
+            </span>
+          </button>
+        </div>
+      </header>
+
+      <div class="hero-body">
+        <div class="hero-pill">
+          <span class="pulse-dot"></span>
+          <span>24/7 Cloud Automation</span>
+        </div>
+        <h1>Smart Crypto Signals<br /><span class="hero-thin">on Autopilot</span></h1>
+        <p class="hero-sub">Autonomous Spot-Only monitoring across Binance USDT pairs — CRT Scalp, Session FVG, Daily Fib+FVG &amp; Pump Intelligence.</p>
+        <div class="hero-heartbeat">
+          <div class="heartbeat-chip" id="heartbeatText">Connecting to Supabase…</div>
         </div>
       </div>
 
-      <div class="topbar-actions">
-        <div class="heartbeat-chip" id="heartbeatText">Connecting to Supabase…</div>
-        <button class="btn" id="openGuideBtn">Strategy Guide</button>
-        <button class="btn" id="exportCsvBtn">Export CSV</button>
-        <button class="btn btn-refresh" id="refreshBtn" type="button" aria-label="Refresh dashboard data">
-          <svg class="refresh-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-            <polyline points="21 3 21 9 15 9" />
-          </svg>
-          <span class="refresh-label">Refresh</span>
-        </button>
-      </div>
-    </header>
+      <!-- Market Telemetry Strip inside Hero Glass Cards -->
+      <section class="telemetry">
+        <div class="tele-card">
+          <span class="tele-label">BTC Live Price</span>
+          <div class="tele-value" id="btcPriceVal">—</div>
+        </div>
+        <div class="tele-card">
+          <span class="tele-label">Market Mode</span>
+          <div class="tele-value" id="marketModeVal">—</div>
+        </div>
+        <div class="tele-card tele-wide">
+          <span class="tele-label">BTC Multi-Timeframe Trend (1M → 15m)</span>
+          <div class="mtf-pills" id="btcMtfVal">—</div>
+        </div>
+        <div class="tele-card">
+          <span class="tele-label">Session Timing (BDT)</span>
+          <div class="tele-value" id="sessionVal">—</div>
+        </div>
+        <div class="tele-card">
+          <span class="tele-label">Spot Universe</span>
+          <div class="tele-value" id="universeVal">—</div>
+        </div>
+      </section>
+    </div>
 
-    <div id="errorBanner" class="badge badge-rose hidden" style="width:100%;padding:10px 14px;border-radius:8px;margin-bottom:14px;"></div>
+    <div id="errorBanner" class="badge badge-rose hidden" style="width:100%;padding:12px 16px;border-radius:14px;margin-bottom:16px;"></div>
 
-    <!-- Market Telemetry Strip -->
-    <section class="telemetry">
-      <div class="tele-card">
-        <span class="tele-label">BTC Live Price</span>
-        <div class="tele-value" id="btcPriceVal">—</div>
-      </div>
-      <div class="tele-card">
-        <span class="tele-label">Market Mode</span>
-        <div class="tele-value" id="marketModeVal">—</div>
-      </div>
-      <div class="tele-card tele-wide">
-        <span class="tele-label">BTC Multi-Timeframe Trend (1M → 15m)</span>
-        <div class="mtf-pills" id="btcMtfVal">—</div>
-      </div>
-      <div class="tele-card">
-        <span class="tele-label">Session Timing (BDT / UTC+6)</span>
-        <div class="tele-value" id="sessionVal">—</div>
-      </div>
-      <div class="tele-card">
-        <span class="tele-label">Binance Spot Universe</span>
-        <div class="tele-value" id="universeVal">—</div>
-      </div>
+    <!-- Bento Performance KPI Section -->
+    <section class="section-intro">
+      <div class="section-kicker">• LIVE PERFORMANCE</div>
+      <h2 class="section-heading">Real-time signal tracking<br />built to be <span class="hl-blue">smarter</span> <span class="muted-word">and</span> <span class="hl-lime">adaptive</span></h2>
     </section>
 
-    <!-- KPI Cards -->
     <section class="kpi-grid">
-      <div class="kpi-card">
+      <div class="kpi-card kpi-blue">
         <span class="kpi-label">Active Signals</span>
         <span class="kpi-value" id="kpiActive">0</span>
         <span class="kpi-sub" id="kpiActiveSub">Live sum: 0.00%</span>
       </div>
-      <div class="kpi-card">
-        <span class="kpi-label">Success Rate (Win Rate)</span>
+      <div class="kpi-card kpi-light">
+        <span class="kpi-label">Success Rate</span>
         <span class="kpi-value" id="kpiWinRate">0.0%</span>
         <span class="kpi-sub" id="kpiWinSub">0 wins vs 0 losses</span>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card kpi-lime">
         <span class="kpi-label">Completed Signals</span>
         <span class="kpi-value" id="kpiCompleted">0</span>
         <span class="kpi-sub" id="kpiCompletedSub">0 TP • 0 SL • 0 Exp</span>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card kpi-dark">
         <span class="kpi-label">Cumulative P&amp;L</span>
         <span class="kpi-value" id="kpiCumPnl">+0.00%</span>
         <span class="kpi-sub" id="kpiAvgPnl">Avg per trade: 0.00%</span>
       </div>
-      <div class="kpi-card">
+      <div class="kpi-card kpi-light kpi-pf">
         <span class="kpi-label">Profit Factor</span>
         <span class="kpi-value" id="kpiPf">0.00</span>
         <span class="kpi-sub" id="kpiRr">Avg R:R 0.00:1</span>
@@ -94,14 +117,14 @@
       <div class="tabs">
         <button class="tab-btn active" data-tab="active">Active Signals <span class="tab-count" id="tabActiveCount">0</span></button>
         <button class="tab-btn" data-tab="history">Completed History <span class="tab-count" id="tabHistoryCount">0</span></button>
-        <button class="tab-btn" data-tab="analytics">Performance Analytics</button>
+        <button class="tab-btn" data-tab="analytics">Analytics</button>
         <button class="tab-btn" data-tab="screener">Live Screener <span class="tab-count" id="tabScreenerCount">0</span></button>
         <button class="tab-btn" data-tab="logs">24/7 Scan Logs</button>
       </div>
 
       <div class="controls">
         <label class="size-box" title="Simulate USD P&amp;L per signal">
-          <span>Sim Size $</span>
+          <span>Sim $</span>
           <input type="number" id="simSizeInput" value="100" min="1" step="10" />
         </label>
         <input class="input" id="searchInput" type="search" placeholder="Search coin (e.g. EGLD)…" />
@@ -218,7 +241,7 @@
   <div class="modal-backdrop" id="guideModal">
     <div class="modal">
       <div class="modal-head">
-        <h3 style="font-size:16px;">Automated Strategy Guide (Compiled from Your PDF)</h3>
+        <h3>Automated Strategy Guide</h3>
         <button class="btn" id="closeGuideBtn">Close ✕</button>
       </div>
       <div class="guide-section">
