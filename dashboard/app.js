@@ -252,6 +252,13 @@ function renderKPIs() {
   document.getElementById("tabScreenerCount").textContent = state.screener.length;
 }
 
+function calcHighestProfitPct(sig) {
+  const entry = Number(sig.entry_price);
+  const highSeen = Number(sig.high_price_seen);
+  if (!Number.isFinite(entry) || entry <= 0 || !Number.isFinite(highSeen)) return 0;
+  return Math.max(0, ((highSeen - entry) / entry) * 100);
+}
+
 function getFilteredSignals(isActive) {
   const q = state.search.trim().toUpperCase();
   return state.signals.filter((sig) => {
@@ -289,6 +296,7 @@ function renderActiveSignals() {
       const totalSpan = tp - sl;
       const entryPos = totalSpan > 0 ? Math.min(100, Math.max(0, ((entry - sl) / totalSpan) * 100)) : 35;
       const curPos = totalSpan > 0 ? Math.min(100, Math.max(0, ((cur - sl) / totalSpan) * 100)) : entryPos;
+      const highestProfit = calcHighestProfitPct(sig);
       const r = sig.reasons || {};
       const isOpen = state.openReasons.has(sig.id);
 
@@ -333,6 +341,14 @@ function renderActiveSignals() {
             <span class="val neg">$${fmtPrice(sl)}</span>
             <span class="sub neg">-${Number(sig.risk_pct).toFixed(2)}%</span>
           </div>
+        </div>
+
+        <div class="highest-profit-bar">
+          <span class="hp-label">Highest Profit</span>
+          <span class="hp-right">
+            <span class="hp-value mono ${highestProfit > 0 ? "pos" : ""}">+${highestProfit.toFixed(2)}%</span>
+            <span class="hp-peak mono">Peak $${fmtPrice(sig.high_price_seen)}</span>
+          </span>
         </div>
 
         <div class="progress-wrap">
@@ -389,7 +405,7 @@ function renderHistory() {
   const tbody = document.getElementById("historyBody");
   const rows = getFilteredSignals(false);
   if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:34px;color:var(--text-muted);">No completed signals yet. Active signals are automatically moved here the moment they hit TP, SL, or expire.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;padding:34px;color:var(--text-muted);">No completed signals yet. Active signals are automatically moved here the moment they hit TP, SL, or expire.</td></tr>`;
     return;
   }
 
@@ -399,6 +415,7 @@ function renderHistory() {
       const stCls = sig.status === "TP_HIT" ? "badge-emerald" : sig.status === "SL_HIT" ? "badge-rose" : "badge-neutral";
       const stLabel = sig.status === "TP_HIT" ? "TP HIT" : sig.status === "SL_HIT" ? "SL HIT" : "EXPIRED";
       const pnl = Number(sig.pnl_pct || 0);
+      const highestProfit = calcHighestProfitPct(sig);
       return `
       <tr>
         <td class="mono" style="font-weight:700;">${escapeHtml(sig.symbol)}</td>
@@ -409,6 +426,7 @@ function renderHistory() {
         <td class="mono neg">$${fmtPrice(sig.stop_loss_price)}</td>
         <td class="mono">$${fmtPrice(sig.exit_price || sig.current_price)}</td>
         <td class="mono ${pnl >= 0 ? "pos" : "neg"}" style="font-weight:700;">${fmtPct(pnl)}</td>
+        <td class="mono ${highestProfit > 0 ? "pos" : ""}" style="font-weight:700;" title="Peak price: $${fmtPrice(sig.high_price_seen)}">+${highestProfit.toFixed(2)}%</td>
         <td>${fmtDuration(sig.generated_at, sig.closed_at)}</td>
         <td style="color:var(--text-dim);font-size:11.5px;">${fmtDateTime(sig.closed_at)}</td>
       </tr>`;
@@ -550,11 +568,15 @@ function exportCsv() {
   const cols = [
     "symbol", "strategy", "timeframe", "status", "score", "tier",
     "entry_price", "take_profit_price", "stop_loss_price", "current_price",
+    "high_price_seen", "highest_profit_pct",
     "exit_price", "pnl_pct", "rr_ratio", "generated_at", "closed_at", "expires_at"
   ];
   const csv = [
     cols.join(","),
-    ...rows.map((r) => cols.map((c) => JSON.stringify(r[c] ?? "")).join(","))
+    ...rows.map((r) => {
+      const row = { ...r, highest_profit_pct: calcHighestProfitPct(r).toFixed(2) };
+      return cols.map((c) => JSON.stringify(row[c] ?? "")).join(",");
+    })
   ].join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
