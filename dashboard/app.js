@@ -616,7 +616,20 @@ document.getElementById("simSizeInput").addEventListener("input", (e) => {
   render();
 });
 
-document.getElementById("refreshBtn").addEventListener("click", fetchAllData);
+const refreshBtn = document.getElementById("refreshBtn");
+const refreshLabel = refreshBtn.querySelector(".refresh-label");
+let refreshUiTimer = null;
+
+refreshBtn.addEventListener("click", () => {
+  refreshBtn.classList.add("is-refreshing");
+  if (refreshLabel) refreshLabel.textContent = "Refreshing…";
+  clearTimeout(refreshUiTimer);
+  fetchAllData();
+  refreshUiTimer = setTimeout(() => {
+    refreshBtn.classList.remove("is-refreshing");
+    if (refreshLabel) refreshLabel.textContent = "Refresh";
+  }, 650);
+});
 document.getElementById("exportCsvBtn").addEventListener("click", exportCsv);
 
 const guideModal = document.getElementById("guideModal");

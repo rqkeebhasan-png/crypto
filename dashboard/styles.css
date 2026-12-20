@@ -177,6 +177,61 @@ html, body {
   background: rgba(16, 217, 142, 0.2);
 }
 
+.btn-refresh {
+  position: relative;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(16, 217, 142, 0.16) 0%, rgba(79, 156, 249, 0.14) 100%);
+  border: 1px solid rgba(16, 217, 142, 0.38);
+  color: #5ef2b8;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: 0 2px 12px rgba(16, 217, 142, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: transform 0.16s ease, box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.btn-refresh:hover {
+  background: linear-gradient(135deg, rgba(16, 217, 142, 0.24) 0%, rgba(79, 156, 249, 0.2) 100%);
+  border-color: rgba(16, 217, 142, 0.65);
+  color: #9ffbd6;
+  transform: translateY(-1px);
+  box-shadow: 0 4px 18px rgba(16, 217, 142, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.btn-refresh:active {
+  transform: translateY(0) scale(0.96);
+}
+
+.btn-refresh:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(16, 217, 142, 0.35), 0 4px 18px rgba(16, 217, 142, 0.18);
+}
+
+.btn-refresh .refresh-icon {
+  flex-shrink: 0;
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-refresh:hover:not(.is-refreshing) .refresh-icon {
+  transform: rotate(180deg);
+}
+
+.btn-refresh.is-refreshing {
+  border-color: rgba(16, 217, 142, 0.72);
+  color: #c8ffea;
+  box-shadow: 0 0 20px rgba(16, 217, 142, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.btn-refresh.is-refreshing .refresh-icon {
+  animation: refresh-spin 0.65s linear infinite;
+}
+
+@keyframes refresh-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
 /* Telemetry Strip */
 .telemetry {
   display: grid;
