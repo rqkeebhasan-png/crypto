@@ -1,0 +1,8 @@
+# Ignore local notes & large source documents
+*.txt
+*.pdf
+.env
+.env.*
+node_modules/
+.DS_Store
+Thumbs.db

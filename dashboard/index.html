@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>24/7 Automated Crypto Signal Terminal</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">CS</div>
+        <div>
+          <h1>
+            Crypto Signal Terminal
+            <span class="live-pill"><span class="pulse-dot"></span>24/7 Cloud Auto</span>
+          </h1>
+          <p>Autonomous Spot-Only Engine • CRT Scalp • Session FVG • Daily Fib+FVG • Pump Intelligence</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="heartbeat-chip" id="heartbeatText">Connecting to Supabase…</div>
+        <button class="btn" id="openGuideBtn">Strategy Guide</button>
+        <button class="btn" id="exportCsvBtn">Export CSV</button>
+        <button class="btn btn-primary" id="refreshBtn">↻ Refresh Now</button>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="badge badge-rose hidden" style="width:100%;padding:10px 14px;border-radius:8px;margin-bottom:14px;"></div>
+
+    <!-- Market Telemetry Strip -->
+    <section class="telemetry">
+      <div class="tele-card">
+        <span class="tele-label">BTC Live Price</span>
+        <div class="tele-value" id="btcPriceVal">—</div>
+      </div>
+      <div class="tele-card">
+        <span class="tele-label">Market Mode</span>
+        <div class="tele-value" id="marketModeVal">—</div>
+      </div>
+      <div class="tele-card" style="grid-column: span 2;">
+        <span class="tele-label">BTC Multi-Timeframe Trend (1M → 15m)</span>
+        <div class="mtf-pills" id="btcMtfVal">—</div>
+      </div>
+      <div class="tele-card">
+        <span class="tele-label">Session Timing (BDT / UTC+6)</span>
+        <div class="tele-value" id="sessionVal">—</div>
+      </div>
+      <div class="tele-card">
+        <span class="tele-label">Binance Spot Universe</span>
+        <div class="tele-value" id="universeVal">—</div>
+      </div>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+      <div class="kpi-card">
+        <span class="kpi-label">Active Signals</span>
+        <span class="kpi-value" id="kpiActive">0</span>
+        <span class="kpi-sub" id="kpiActiveSub">Live sum: 0.00%</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Success Rate (Win Rate)</span>
+        <span class="kpi-value" id="kpiWinRate">0.0%</span>
+        <span class="kpi-sub" id="kpiWinSub">0 wins vs 0 losses</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Completed Signals</span>
+        <span class="kpi-value" id="kpiCompleted">0</span>
+        <span class="kpi-sub" id="kpiCompletedSub">0 TP • 0 SL • 0 Exp</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Cumulative P&amp;L</span>
+        <span class="kpi-value" id="kpiCumPnl">+0.00%</span>
+        <span class="kpi-sub" id="kpiAvgPnl">Avg per trade: 0.00%</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Profit Factor</span>
+        <span class="kpi-value" id="kpiPf">0.00</span>
+        <span class="kpi-sub" id="kpiRr">Avg R:R 0.00:1</span>
+      </div>
+    </section>
+
+    <!-- Navigation & Filters -->
+    <div class="tabs-bar">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="active">Active Signals <span class="tab-count" id="tabActiveCount">0</span></button>
+        <button class="tab-btn" data-tab="history">Completed History <span class="tab-count" id="tabHistoryCount">0</span></button>
+        <button class="tab-btn" data-tab="analytics">Performance Analytics</button>
+        <button class="tab-btn" data-tab="screener">Live Screener <span class="tab-count" id="tabScreenerCount">0</span></button>
+        <button class="tab-btn" data-tab="logs">24/7 Scan Logs</button>
+      </div>
+
+      <div class="controls">
+        <label class="size-box" title="Simulate USD P&amp;L per signal">
+          <span>Sim Size $</span>
+          <input type="number" id="simSizeInput" value="100" min="1" step="10" />
+        </label>
+        <input class="input" id="searchInput" type="search" placeholder="Search coin (e.g. EGLD)…" />
+        <select class="select" id="strategyFilter">
+          <option value="ALL">All Strategies</option>
+          <option value="CRT_SCALP">CRT Scalp</option>
+          <option value="SESSION_FVG">Session FVG</option>
+          <option value="SWING_FIB_FVG">Swing Fib+FVG</option>
+          <option value="PUMP_INTEL">Pump Intel</option>
+        </select>
+        <select class="select" id="outcomeFilter">
+          <option value="ALL">All Outcomes</option>
+          <option value="TP_HIT">TP Hit</option>
+          <option value="SL_HIT">SL Hit</option>
+          <option value="EXPIRED">Expired</option>
+        </select>
+      </div>
+    </div>
+
+    <!-- Active Signals Panel -->
+    <section id="panel-active">
+      <div class="signal-grid" id="activeGrid"></div>
+    </section>
+
+    <!-- Completed History Panel -->
+    <section id="panel-history" class="hidden">
+      <div class="panel">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Coin</th>
+                <th>Strategy</th>
+                <th>Outcome</th>
+                <th>Entry</th>
+                <th>Take Profit</th>
+                <th>Stop Loss</th>
+                <th>Exit Price</th>
+                <th>Final P&amp;L</th>
+                <th>Duration</th>
+                <th>Closed At</th>
+              </tr>
+            </thead>
+            <tbody id="historyBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Analytics Panel -->
+    <section id="panel-analytics" class="hidden">
+      <div class="analytics-grid">
+        <div class="chart-card">
+          <h3>Cumulative P&amp;L Equity Curve</h3>
+          <p>Sum of realized percentage returns across all closed signals (TP Hit, SL Hit, Expired).</p>
+          <div id="equityChart"></div>
+        </div>
+        <div class="chart-card">
+          <h3>Performance by Strategy</h3>
+          <p>Win rate and realized return grouped by automated PDF strategy model.</p>
+          <div id="strategyBreakdown"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Live Screener Panel -->
+    <section id="panel-screener" class="hidden">
+      <div class="panel">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Pair</th>
+                <th>Last Price</th>
+                <th>24h Change</th>
+                <th>24h Volatility</th>
+                <th>24h Volume (USD)</th>
+                <th>Funding Rate</th>
+                <th>Last Deep Scan</th>
+              </tr>
+            </thead>
+            <tbody id="screenerBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Scan Logs Panel -->
+    <section id="panel-logs" class="hidden">
+      <div class="panel">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Mode</th>
+                <th>Status</th>
+                <th>Coins Scanned</th>
+                <th>Signals Created</th>
+                <th>Active Updated</th>
+                <th>TP / SL / Exp</th>
+                <th>Duration</th>
+              </tr>
+            </thead>
+            <tbody id="logsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Strategy Guide Modal -->
+  <div class="modal-backdrop" id="guideModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 style="font-size:16px;">Automated Strategy Guide (Compiled from Your PDF)</h3>
+        <button class="btn" id="closeGuideBtn">Close ✕</button>
+      </div>
+      <div class="guide-section">
+        <h4>1. 24/7 Cloud Automation (No PC Required)</h4>
+        <p>Powered directly inside Supabase Postgres 17 using <code>pg_cron</code> + <code>pg_net</code> calling Binance Spot &amp; Futures public market data.</p>
+        <ul>
+          <li><strong>Every 1 minute:</strong> Updates 700+ live USDT spot prices, runs <strong>wick-accurate 1m candle TP/SL checks</strong> on every active signal, and rotates deep <code>15m / 1h / 4h / 1d</code> candle analysis across <strong>18 least-recently-scanned eligible coins</strong> (full pool covered every ~3–4 min).</li>
+          <li><strong>Every 5 minutes:</strong> Refreshes Binance futures funding rates and BTC multi-timeframe trends (<code>1M, 1w, 1d, 4h, 1h, 15m</code>).</li>
+          <li><strong>Quality Guards:</strong> Strict unmitigated FVG validation, <code>4H</code> trend &amp; Fib confluence, <code>RSI-14</code> overbought filter, 24h cooldown after SL hits, and 3-minute stale-price protection.</li>
+        </ul>
+      </div>
+      <div class="guide-section">
+        <h4>2. Strategy A — CRT Scalp (Candle Range Theory)</h4>
+        <p>Detects Sell-Side Liquidity sweeps below prior range lows followed by reclaim inside the range, confirmed with Market Structure Shift (displacement) and optional FVG / Fib discount.</p>
+      </div>
+      <div class="guide-section">
+        <h4>3. Strategy B — Session-Based FVG + Fibonacci Retracement</h4>
+        <p>Looks for bullish 3-candle Fair Value Gaps (imbalance) inside the 0.50–0.75 Fibonacci discount zone, targeting the prior swing high with tight SL below the FVG/swing low.</p>
+      </div>
+      <div class="guide-section">
+        <h4>4. Strategy C — Daily Screener + Fib + Imbalance (Swing)</h4>
+        <p>Daily timeframe scan combining confirmed swing high/low retracement into discount (&ge;0.50 Fib) with an active Daily bullish FVG for larger R:R swing moves.</p>
+      </div>
+      <div class="guide-section">
+        <h4>5. Strategy P — Pump Intelligence Scanner</h4>
+        <p>Scores liquid volatile Spot pairs using volume surge ratios, negative funding rate (short squeeze bias), BTC alignment, and structure. Signals scoring &ge;75 are marked <strong>PRO</strong>.</p>
+      </div>
+      <div class="guide-section">
+        <h4>6. Risk Management &amp; Spot-Only Rule</h4>
+        <p>All signals are <strong>Spot LONG only</strong> (matching the PDF guidance). Every signal enforces a minimum Risk:Reward ratio (&ge;1.4:1), caps Stop-Loss width (&le;8%), avoids duplicate active coins, and calculates a recommended position size % based on fixed portfolio risk (2%).</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
