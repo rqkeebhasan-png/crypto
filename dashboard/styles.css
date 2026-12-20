@@ -43,6 +43,7 @@ html, body {
   font-size: 14px;
   line-height: 1.5;
   min-height: 100vh;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -238,6 +239,10 @@ html, body {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 10px;
   margin-bottom: 16px;
+}
+
+.tele-wide {
+  grid-column: span 2;
 }
 
 .tele-card {
@@ -726,6 +731,7 @@ html, body {
 
 .table-scroll {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 table {
@@ -897,4 +903,329 @@ tbody tr:hover {
 
 .hidden {
   display: none !important;
+}
+
+/* Mobile Responsive Polish (<= 768px & <= 480px) — Desktop stays untouched */
+@media (max-width: 768px) {
+  .app {
+    padding: 12px 12px 36px;
+  }
+
+  /* Header & Actions */
+  .topbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+  }
+
+  .brand {
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .brand-mark {
+    width: 34px;
+    height: 34px;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+
+  .brand h1 {
+    font-size: 16px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .brand p {
+    font-size: 11px;
+    line-height: 1.4;
+    margin-top: 2px;
+  }
+
+  .topbar-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    gap: 7px;
+    width: 100%;
+  }
+
+  .heartbeat-chip {
+    grid-column: 1 / -1;
+    justify-content: center;
+    text-align: center;
+    font-size: 11px;
+    padding: 6px 10px;
+    width: 100%;
+  }
+
+  .topbar-actions .btn {
+    justify-content: center;
+    min-height: 36px;
+    padding: 7px 10px;
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .btn-refresh {
+    padding: 7px 13px;
+  }
+
+  /* Telemetry: neat 2-col grid, MTF full-width */
+  .telemetry {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .tele-wide {
+    grid-column: 1 / -1;
+  }
+
+  .tele-card {
+    padding: 10px 11px;
+    gap: 5px;
+    min-width: 0;
+  }
+
+  .tele-label {
+    font-size: 10px;
+  }
+
+  .tele-value {
+    font-size: 14px;
+    gap: 6px;
+  }
+
+  .mtf-pills {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .tf-pill {
+    text-align: center;
+    padding: 4px 5px;
+    font-size: 10px;
+  }
+
+  /* KPI Grid: compact 2-col cards */
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  .kpi-card {
+    padding: 11px 12px;
+    min-width: 0;
+  }
+
+  .kpi-card:last-child {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
+
+  .kpi-label {
+    font-size: 10px;
+  }
+
+  .kpi-value {
+    font-size: 20px;
+  }
+
+  .kpi-sub {
+    font-size: 10.5px;
+  }
+
+  /* Swipeable single-row Tabs + structured Filters */
+  .tabs-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+  }
+
+  .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+    gap: 6px;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab-btn {
+    flex: 0 0 auto;
+    padding: 8px 12px;
+    font-size: 12px;
+    white-space: nowrap;
+    background: var(--bg-elev);
+    border-color: var(--border);
+  }
+
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 7px;
+    width: 100%;
+  }
+
+  #searchInput {
+    grid-column: 1 / -1;
+    width: 100%;
+    font-size: 14px;
+    min-height: 38px;
+  }
+
+  #strategyFilter,
+  #outcomeFilter {
+    width: 100%;
+    min-width: 0;
+    font-size: 13px;
+    min-height: 36px;
+  }
+
+  .size-box {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+    padding: 6px 10px;
+    min-height: 36px;
+  }
+
+  .size-box input {
+    width: 90px;
+    font-size: 13px;
+  }
+
+  /* Signal Cards */
+  .signal-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .signal-card {
+    padding: 13px;
+    gap: 10px;
+  }
+
+  .coin-avatar {
+    width: 32px;
+    height: 32px;
+    font-size: 10px;
+  }
+
+  .coin-name {
+    font-size: 15px;
+  }
+
+  .pnl-pct {
+    font-size: 18px;
+  }
+
+  .price-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 9px 10px;
+    padding: 9px 10px;
+  }
+
+  .price-cell .val {
+    font-size: 12.5px;
+  }
+
+  .highest-profit-bar {
+    padding: 7px 10px;
+    font-size: 11.5px;
+  }
+
+  .hp-right {
+    gap: 6px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .progress-labels {
+    font-size: 9.5px;
+    gap: 4px;
+  }
+
+  .signal-foot {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 5px;
+    font-size: 10.5px;
+  }
+
+  .reasons-toggle {
+    padding: 4px 0;
+    font-size: 11.5px;
+  }
+
+  /* Tables: compact cells + sticky Coin/Pair column */
+  table {
+    font-size: 11.5px;
+  }
+
+  thead th,
+  tbody td {
+    padding: 9px 10px;
+  }
+
+  thead th:first-child,
+  tbody td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--bg-card);
+    box-shadow: 1px 0 0 var(--border);
+  }
+
+  thead th:first-child {
+    background: var(--bg-elev);
+    z-index: 3;
+  }
+
+  tbody tr:hover td:first-child {
+    background: var(--bg-card-hover);
+  }
+
+  /* Analytics & Modal */
+  .chart-card {
+    padding: 13px;
+  }
+
+  .modal-backdrop {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .modal {
+    padding: 16px;
+    max-height: 88vh;
+    border-radius: 14px;
+  }
+}
+
+@media (max-width: 400px) {
+  .topbar-actions {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .btn-refresh {
+    grid-column: 1 / -1;
+  }
+
+  .hp-peak {
+    display: none;
+  }
 }
