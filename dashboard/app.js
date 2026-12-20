@@ -597,11 +597,17 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 
 document.getElementById("strategyFilter").addEventListener("change", (e) => {
   state.strategyFilter = e.target.value;
+  if (state.tab !== "active" && state.tab !== "history") {
+    state.tab = "active";
+  }
   render();
 });
 
 document.getElementById("outcomeFilter").addEventListener("change", (e) => {
   state.outcomeFilter = e.target.value;
+  if (state.outcomeFilter !== "ALL" && state.tab !== "history") {
+    state.tab = "history";
+  }
   render();
 });
 
