@@ -1291,13 +1291,6 @@ tbody tr:hover {
     width: 100%;
   }
 
-  #searchInput {
-    grid-column: 1 / -1;
-    width: 100%;
-    min-height: 38px;
-    font-size: 13.5px;
-  }
-
   #strategyFilter,
   #outcomeFilter {
     width: 100%;

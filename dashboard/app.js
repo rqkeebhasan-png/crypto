@@ -595,11 +595,6 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   });
 });
 
-document.getElementById("searchInput").addEventListener("input", (e) => {
-  state.search = e.target.value;
-  render();
-});
-
 document.getElementById("strategyFilter").addEventListener("change", (e) => {
   state.strategyFilter = e.target.value;
   render();
