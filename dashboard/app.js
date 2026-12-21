@@ -23,6 +23,7 @@ const state = {
   signals: [],
   snapshot: null,
   stats: null,
+  equityCurve: null,
   logs: [],
   screener: [],
   search: "",
@@ -134,10 +135,11 @@ async function fetchAllData() {
   state.loading = true;
   state.error = null;
   try {
-    const [signals, snapshots, stats, logs, screener] = await Promise.all([
+    const [signals, snapshots, stats, equityCurve, logs, screener] = await Promise.all([
       sbGet("/rest/v1/signals?select=*&order=generated_at.desc&limit=500"),
       sbGet("/rest/v1/market_snapshots?select=*&order=created_at.desc&limit=1"),
       sbRpc("get_signal_stats"),
+      sbRpc("get_equity_curve"),
       sbGet("/rest/v1/scan_logs?select=*&order=created_at.desc&limit=30"),
       sbGet(
         "/rest/v1/market_universe_cache?select=*&quote_volume_usd=gte.1000000&order=last_scanned_at.desc.nullslast,volatility_pct.desc&limit=80"
@@ -146,6 +148,7 @@ async function fetchAllData() {
     state.signals = signals || [];
     state.snapshot = snapshots?.[0] || null;
     state.stats = stats || null;
+    state.equityCurve = equityCurve || null;
     state.logs = logs || [];
     state.screener = screener || [];
   } catch (err) {
@@ -439,23 +442,38 @@ function renderHistory() {
 }
 
 function renderAnalytics() {
-  const completed = state.signals
-    .filter((s) => s.status !== "ACTIVE" && s.closed_at)
-    .sort((a, b) => new Date(a.closed_at) - new Date(b.closed_at));
-
+  const ec = state.equityCurve;
   const chartBox = document.getElementById("equityChart");
-  if (completed.length < 2) {
+  const serverPts = Array.isArray(ec?.points) ? ec.points.map(Number) : null;
+  let pts = null;
+  let cum = 0;
+  let minY = 0;
+  let maxY = 5;
+
+  if (serverPts && serverPts.length >= 2) {
+    pts = [{ x: 0, y: 0 }, ...serverPts.map((y, i) => ({ x: i + 1, y }))];
+    cum = Number(ec.net || 0);
+    minY = Math.min(0, Number(ec.min || 0), ...serverPts);
+    maxY = Math.max(5, Number(ec.max || 5), ...serverPts);
+  } else {
+    const completed = state.signals
+      .filter((s) => s.status !== "ACTIVE" && s.closed_at)
+      .sort((a, b) => new Date(a.closed_at) - new Date(b.closed_at));
+    if (completed.length >= 2) {
+      pts = [{ x: 0, y: 0 }];
+      completed.forEach((c, i) => {
+        cum += Number(c.pnl_pct || 0);
+        pts.push({ x: i + 1, y: cum });
+      });
+      const ys = pts.map((p) => p.y);
+      minY = Math.min(0, ...ys);
+      maxY = Math.max(5, ...ys);
+    }
+  }
+
+  if (!pts || pts.length < 3) {
     chartBox.innerHTML = `<div class="empty" style="padding:36px;"><h3>Waiting for completed trades</h3><p>The cumulative P&L equity curve will populate automatically as signals hit TP, SL, or expire.</p></div>`;
   } else {
-    let cum = 0;
-    const pts = [{ x: 0, y: 0 }];
-    completed.forEach((c, i) => {
-      cum += Number(c.pnl_pct || 0);
-      pts.push({ x: i + 1, y: cum });
-    });
-    const ys = pts.map((p) => p.y);
-    const minY = Math.min(0, ...ys);
-    const maxY = Math.max(5, ...ys);
     const spanY = maxY - minY || 1;
     const w = 680;
     const h = 220;
