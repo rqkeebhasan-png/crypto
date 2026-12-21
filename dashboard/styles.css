@@ -91,6 +91,7 @@ html, body {
 }
 
 .brand {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -106,6 +107,28 @@ html, body {
   display: grid;
   place-items: center;
   color: #ffffff;
+}
+
+.brand-menu-btn {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.brand-menu-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 .brand-title {
