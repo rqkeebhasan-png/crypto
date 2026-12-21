@@ -148,11 +148,11 @@ async function fetchAllData() {
     state.stats = stats || null;
     state.logs = logs || [];
     state.screener = screener || [];
-    state.countdown = REFRESH_INTERVAL_SEC;
   } catch (err) {
     state.error = err.message || String(err);
   } finally {
     state.loading = false;
+    state.countdown = REFRESH_INTERVAL_SEC;
     render();
   }
 }
@@ -160,16 +160,21 @@ async function fetchAllData() {
 function renderTelemetry() {
   const snap = state.snapshot;
   const latestLog = state.logs[0];
-  document.getElementById("heartbeatText").textContent = latestLog
-    ? `Last scan ${fmtRelative(latestLog.created_at)} • ${latestLog.coins_scanned} pairs • Next in ${state.countdown}s`
-    : `Connecting… (${state.countdown}s)`;
+  const hbEl = document.getElementById("heartbeatText");
+  if (hbEl) {
+    hbEl.textContent = latestLog
+      ? `Last scan ${fmtRelative(latestLog.created_at)} • ${latestLog.coins_scanned} pairs • Next in ${state.countdown}s`
+      : `Connecting… (${state.countdown}s)`;
+  }
 
   const errEl = document.getElementById("errorBanner");
-  if (state.error) {
-    errEl.textContent = `Connection issue: ${state.error} — retrying automatically…`;
-    errEl.classList.remove("hidden");
-  } else {
-    errEl.classList.add("hidden");
+  if (errEl) {
+    if (state.error) {
+      errEl.textContent = `Connection issue: ${state.error} — retrying automatically…`;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.classList.add("hidden");
+    }
   }
 
   if (!snap) return;
@@ -246,9 +251,8 @@ function renderKPIs() {
   document.getElementById("kpiPf").textContent = pf >= 99 ? "∞" : pf.toFixed(2);
   document.getElementById("kpiRr").textContent = `Avg R:R ${avgRr.toFixed(2)}:1`;
 
-  const historyCount = state.signals.filter((x) => x.status !== "ACTIVE").length;
   document.getElementById("tabActiveCount").textContent = activeCount;
-  document.getElementById("tabHistoryCount").textContent = historyCount;
+  document.getElementById("tabHistoryCount").textContent = completed;
   document.getElementById("tabScreenerCount").textContent = state.screener.length;
 }
 
@@ -266,7 +270,7 @@ function getFilteredSignals(isActive) {
     if (!isActive && sig.status === "ACTIVE") return false;
     if (!isActive && state.outcomeFilter !== "ALL" && sig.status !== state.outcomeFilter) return false;
     if (state.strategyFilter !== "ALL" && sig.strategy !== state.strategyFilter) return false;
-    if (q && !sig.symbol.includes(q) && !sig.base_asset.includes(q)) return false;
+    if (q && !(sig.symbol || "").includes(q) && !(sig.base_asset || "").includes(q)) return false;
     return true;
   });
 }
@@ -279,7 +283,7 @@ function renderActiveSignals() {
     container.innerHTML = `
       <div class="empty" style="grid-column:1/-1;">
         <h3>No matching active signals</h3>
-        <p>The 24/7 cloud scanner runs every 5 minutes and automatically opens signals whenever strategy rules align.</p>
+        <p>The 24/7 cloud scanner runs every 1 minute and automatically opens signals whenever strategy rules align.</p>
       </div>`;
     return;
   }
@@ -304,7 +308,7 @@ function renderActiveSignals() {
       <div class="signal-card">
         <div class="signal-head">
           <div class="coin-title">
-            <div class="coin-avatar">${escapeHtml(sig.base_asset.slice(0, 4))}</div>
+            <div class="coin-avatar">${escapeHtml((sig.base_asset || sig.symbol || "?").slice(0, 4))}</div>
             <div>
               <div class="coin-name">${escapeHtml(sig.symbol)}</div>
               <div class="coin-meta">
@@ -334,12 +338,12 @@ function renderActiveSignals() {
           <div class="price-cell">
             <span class="lbl">Take Profit</span>
             <span class="val pos">$${fmtPrice(tp)}</span>
-            <span class="sub pos">+${Number(sig.target_pct).toFixed(2)}%</span>
+            <span class="sub pos">+${Number(sig.target_pct || 0).toFixed(2)}%</span>
           </div>
           <div class="price-cell">
             <span class="lbl">Stop Loss</span>
             <span class="val neg">$${fmtPrice(sl)}</span>
-            <span class="sub neg">-${Number(sig.risk_pct).toFixed(2)}%</span>
+            <span class="sub neg">-${Number(sig.risk_pct || 0).toFixed(2)}%</span>
           </div>
         </div>
 
@@ -354,7 +358,7 @@ function renderActiveSignals() {
         <div class="progress-wrap">
           <div class="progress-labels">
             <span class="neg">SL $${fmtPrice(sl)}</span>
-            <span style="color:var(--text-dim);">R:R ${Number(sig.rr_ratio).toFixed(2)}:1 • Size ~${Number(sig.recommended_size_pct).toFixed(0)}%</span>
+            <span style="color:var(--text-dim);">R:R ${Number(sig.rr_ratio || 0).toFixed(2)}:1 • Size ~${Number(sig.recommended_size_pct || 0).toFixed(0)}%</span>
             <span class="pos">TP $${fmtPrice(tp)}</span>
           </div>
           <div class="progress-track">
@@ -379,11 +383,11 @@ function renderActiveSignals() {
             ${r.trend_4h ? `<span class="badge ${r.trend_4h === "BULLISH" ? "badge-emerald" : r.trend_4h === "BEARISH" ? "badge-rose" : "badge-neutral"}">4H ${escapeHtml(r.trend_4h)}</span>` : ""}
             ${r.rsi_15m != null ? `<span class="badge badge-neutral">RSI ${r.rsi_15m}</span>` : ""}
             ${r.in_discount ? `<span class="badge badge-emerald">Fib Discount</span>` : ""}
-            <span class="badge badge-neutral">Vol ${r.volume_ratio || 1}x</span>
+            <span class="badge badge-neutral">Vol ${r.volume_ratio ?? "-"}x</span>
             <span class="badge badge-neutral">Fib15m ${r.fib_15m ?? "-"}</span>
             ${r.fib_4h != null ? `<span class="badge badge-neutral">Fib4H ${r.fib_4h}</span>` : ""}
             <span class="badge badge-neutral">24h Vol ${fmtUsd(r.volume_24h_usd)}</span>
-            ${r.funding_rate != null ? `<span class="badge ${Number(r.funding_rate) < 0 ? "badge-emerald" : "badge-neutral"}">Funding ${(Number(r.funding_rate) * 100).toFixed(4)}%</span>` : ""}
+            ${r.funding_rate != null && Number.isFinite(Number(r.funding_rate)) ? `<span class="badge ${Number(r.funding_rate) < 0 ? "badge-emerald" : "badge-neutral"}">Funding ${(Number(r.funding_rate) * 100).toFixed(4)}%</span>` : ""}
             <span class="badge badge-neutral">High $${fmtPrice(sig.high_price_seen)} / Low $${fmtPrice(sig.low_price_seen)}</span>
           </div>
         </div>
@@ -465,10 +469,10 @@ function renderAnalytics() {
 
     chartBox.innerHTML = `
       <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;">
-        <line x1="${pad}" y1="${zeroY}" x2="${w - pad}" y2="${zeroY}" stroke="#2a3e5a" stroke-dasharray="4 4"/>
+        <line x1="${pad}" y1="${zeroY}" x2="${w - pad}" y2="${zeroY}" stroke="#b6c3d4" stroke-dasharray="4 4"/>
         <path d="${areaD}" fill="${cum >= 0 ? "rgba(16,217,142,0.14)" : "rgba(244,88,115,0.14)"}"/>
         <path d="${lineD}" fill="none" stroke="${finalColor}" stroke-width="2.5" stroke-linejoin="round"/>
-        <text x="${pad}" y="18" fill="#92a4be" font-size="11" font-family="monospace">Max: ${fmtPct(maxY)}</text>
+        <text x="${pad}" y="18" fill="#46556b" font-size="11" font-family="monospace">Max: ${fmtPct(maxY)}</text>
         <text x="${w - pad}" y="18" fill="${finalColor}" font-size="12" font-weight="700" text-anchor="end" font-family="monospace">Net: ${fmtPct(cum)}</text>
       </svg>`;
   }
@@ -584,7 +588,7 @@ function exportCsv() {
   a.href = url;
   a.download = `crypto-signals-${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // Event bindings
@@ -621,15 +625,18 @@ const refreshBtn = document.getElementById("refreshBtn");
 const refreshLabel = refreshBtn.querySelector(".refresh-label");
 let refreshUiTimer = null;
 
-refreshBtn.addEventListener("click", () => {
+refreshBtn.addEventListener("click", async () => {
+  if (state.loading) return;
   refreshBtn.classList.add("is-refreshing");
   if (refreshLabel) refreshLabel.textContent = "Refreshing…";
   clearTimeout(refreshUiTimer);
-  fetchAllData();
+  const started = Date.now();
+  await fetchAllData();
+  const waitMs = Math.max(0, 650 - (Date.now() - started));
   refreshUiTimer = setTimeout(() => {
     refreshBtn.classList.remove("is-refreshing");
     if (refreshLabel) refreshLabel.textContent = "Refresh";
-  }, 650);
+  }, waitMs);
 });
 document.getElementById("exportCsvBtn").addEventListener("click", exportCsv);
 
