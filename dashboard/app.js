@@ -327,8 +327,8 @@ function renderActiveSignals() {
   const rows = getFilteredSignals(true).sort((a, b) => {
     const scoreDiff = Number(b.score || 0) - Number(a.score || 0);
     if (scoreDiff !== 0) return scoreDiff;
-    const rrDiff = Number(b.rr_ratio || 0) - Number(a.rr_ratio || 0);
-    if (rrDiff !== 0) return rrDiff;
+    const pnlDiff = Number(b.pnl_pct || 0) - Number(a.pnl_pct || 0);
+    if (pnlDiff !== 0) return pnlDiff;
     return new Date(b.generated_at || 0).getTime() - new Date(a.generated_at || 0).getTime();
   });
 
