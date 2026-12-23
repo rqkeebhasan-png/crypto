@@ -902,6 +902,67 @@ html, body {
   flex-wrap: wrap;
 }
 
+.signal-foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.manual-tp-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--emerald);
+  border: 1px solid var(--emerald);
+  border-radius: 999px;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 4px 11px;
+  transition: background 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+}
+
+.manual-tp-btn:hover:not(:disabled) {
+  background: #047857;
+  border-color: #047857;
+  transform: translateY(-1px);
+}
+
+.manual-tp-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.manual-tp-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+.toast-banner {
+  width: 100%;
+  padding: 12px 16px;
+  border-radius: 14px;
+  margin-bottom: 16px;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid var(--emerald-border);
+  background: var(--emerald-bg);
+  color: #065f46;
+}
+
+.toast-banner.is-error {
+  border-color: var(--rose-border);
+  background: var(--rose-bg);
+  color: var(--rose);
+}
+
+.badge-manual {
+  margin-left: 4px;
+  padding: 2px 6px;
+  font-size: 9px;
+}
+
 .reasons-toggle {
   background: var(--bg-elev);
   border: 1px solid var(--border);

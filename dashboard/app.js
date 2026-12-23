@@ -34,6 +34,7 @@ const state = {
   loading: false,
   error: null,
   openReasons: new Set(),
+  closingIds: new Set(),
 };
 
 function fmtPrice(val) {
@@ -120,14 +121,57 @@ async function sbGet(path) {
   return res.json();
 }
 
-async function sbRpc(fnName) {
+async function sbRpc(fnName, params = {}) {
   const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
     method: "POST",
     headers: HEADERS,
-    body: "{}",
+    body: JSON.stringify(params),
   });
   if (!res.ok) throw new Error(`RPC ${fnName} HTTP ${res.status}`);
   return res.json();
+}
+
+let toastTimer = null;
+function showToast(message, isError = false) {
+  const el = document.getElementById("toastBanner");
+  if (!el) return;
+  el.textContent = message;
+  el.classList.toggle("is-error", isError);
+  el.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    el.classList.add("hidden");
+  }, 5500);
+}
+
+async function handleManualTakeProfit(sig) {
+  if (!sig || state.closingIds.has(sig.id)) return;
+  const pnl = Number(sig.pnl_pct || 0);
+  const usdPnl = (state.simSizeUsd * pnl) / 100;
+  const usdStr = `${usdPnl >= 0 ? "+" : "-"}$${Math.abs(usdPnl).toFixed(2)}`;
+  const confirmed = window.confirm(
+    `Manually close ${sig.symbol} as TP_HIT at the current market price (~$${fmtPrice(sig.current_price)}, ${fmtPct(pnl)} / ${usdStr})?`
+  );
+  if (!confirmed) return;
+
+  state.closingIds.add(sig.id);
+  renderActiveSignals();
+
+  try {
+    const result = await sbRpc("manual_take_profit", { p_signal_id: sig.id });
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || "Could not close signal as TP_HIT");
+    }
+    showToast(
+      `Manually closed ${result.symbol || sig.symbol} as TP_HIT at $${fmtPrice(result.exit_price)} (${fmtPct(result.pnl_pct)}).`
+    );
+    await fetchAllData();
+  } catch (err) {
+    showToast(`Take Profit failed for ${sig.symbol}: ${err.message || err}`, true);
+  } finally {
+    state.closingIds.delete(sig.id);
+    if (state.tab === "active") renderActiveSignals();
+  }
 }
 
 async function fetchAllData() {
@@ -306,6 +350,7 @@ function renderActiveSignals() {
       const highestProfit = calcHighestProfitPct(sig);
       const r = sig.reasons || {};
       const isOpen = state.openReasons.has(sig.id);
+      const isClosing = state.closingIds.has(sig.id);
 
       return `
       <div class="signal-card">
@@ -373,7 +418,10 @@ function renderActiveSignals() {
         <div class="signal-foot">
           <span title="${fmtDateTime(sig.generated_at)}">Generated: ${fmtDateTime(sig.generated_at)}</span>
           <span>${fmtRelative(sig.generated_at)} • ${fmtRemaining(sig.expires_at)}</span>
-          <button class="reasons-toggle" data-toggle-reason="${sig.id}">${isOpen ? "Hide" : "Confluences"} ▾</button>
+          <div class="signal-foot-actions">
+            <button class="manual-tp-btn" type="button" data-manual-tp="${sig.id}" ${isClosing ? "disabled" : ""} title="Manually close this signal as TP_HIT at the current market price">${isClosing ? "Closing…" : "Take Profit"}</button>
+            <button class="reasons-toggle" type="button" data-toggle-reason="${sig.id}">${isOpen ? "Hide" : "Confluences"} ▾</button>
+          </div>
         </div>
 
         <div class="reasons-box ${isOpen ? "open" : ""}" id="reason-${sig.id}">
@@ -406,6 +454,14 @@ function renderActiveSignals() {
       renderActiveSignals();
     });
   });
+
+  container.querySelectorAll("[data-manual-tp]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.getAttribute("data-manual-tp");
+      const sig = state.signals.find((s) => String(s.id) === String(id));
+      handleManualTakeProfit(sig);
+    });
+  });
 }
 
 function renderHistory() {
@@ -421,13 +477,14 @@ function renderHistory() {
       const sm = STRATEGY_META[sig.strategy] || { label: sig.strategy, cls: "badge-neutral" };
       const stCls = sig.status === "TP_HIT" ? "badge-emerald" : sig.status === "SL_HIT" ? "badge-rose" : "badge-neutral";
       const stLabel = sig.status === "TP_HIT" ? "TP HIT" : sig.status === "SL_HIT" ? "SL HIT" : "EXPIRED";
+      const isManualTp = sig.status === "TP_HIT" && sig.reasons?.manual_tp === true;
       const pnl = Number(sig.pnl_pct || 0);
       const highestProfit = calcHighestProfitPct(sig);
       return `
       <tr>
         <td class="mono" style="font-weight:700;">${escapeHtml(sig.symbol)}</td>
         <td><span class="badge ${sm.cls}">${escapeHtml(sm.label)}</span></td>
-        <td><span class="badge ${stCls}">${stLabel}</span></td>
+        <td><span class="badge ${stCls}">${stLabel}</span>${isManualTp ? `<span class="badge badge-blue badge-manual" title="Manually closed via Take Profit button">Manual</span>` : ""}</td>
         <td class="mono">$${fmtPrice(sig.entry_price)}</td>
         <td class="mono pos">$${fmtPrice(sig.take_profit_price)}</td>
         <td class="mono neg">$${fmtPrice(sig.stop_loss_price)}</td>
