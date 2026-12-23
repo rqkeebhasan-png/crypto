@@ -4,6 +4,8 @@
 const SUPABASE_URL = "https://fexmblxilqthhpoewaej.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_DRKj7sROCk9fXsgULRlhDw_FvvReMob";
 const REFRESH_INTERVAL_SEC = 15;
+const PEAK_GAIN_ALERT_THRESHOLD_PCT = 3.0;
+const NOTIFIED_STORAGE_KEY = "signalpulse_peak3_notified_ids";
 
 const HEADERS = {
   apikey: SUPABASE_PUBLISHABLE_KEY,
@@ -195,6 +197,7 @@ async function fetchAllData() {
     state.equityCurve = equityCurve || null;
     state.logs = logs || [];
     state.screener = screener || [];
+    checkPeakGainNotifications(state.signals);
   } catch (err) {
     state.error = err.message || String(err);
   } finally {
@@ -308,6 +311,133 @@ function calcHighestProfitPct(sig) {
   const highSeen = Number(sig.high_price_seen);
   if (!Number.isFinite(entry) || entry <= 0 || !Number.isFinite(highSeen)) return 0;
   return Math.max(0, ((highSeen - entry) / entry) * 100);
+}
+
+function loadNotifiedPeakIds() {
+  try {
+    const raw = localStorage.getItem(NOTIFIED_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed : []);
+  } catch {
+    return new Set();
+  }
+}
+
+const notifiedPeakIds = loadNotifiedPeakIds();
+
+function saveNotifiedPeakIds() {
+  try {
+    localStorage.setItem(NOTIFIED_STORAGE_KEY, JSON.stringify(Array.from(notifiedPeakIds)));
+  } catch {
+    // Ignore storage quota/privacy mode errors
+  }
+}
+
+function updateNotifyButton() {
+  const btn = document.getElementById("notifyBtn");
+  if (!btn) return;
+  if (!("Notification" in window)) {
+    btn.textContent = "Alerts Unsupported";
+    btn.disabled = true;
+    return;
+  }
+  const perm = Notification.permission;
+  if (perm === "granted") {
+    btn.textContent = "Alerts On";
+    btn.title = "Browser notifications active for signals reaching +3% peak gain";
+  } else if (perm === "denied") {
+    btn.textContent = "Alerts Blocked";
+    btn.title = "Notifications are blocked in your browser site settings";
+  } else {
+    btn.textContent = "Enable Alerts";
+    btn.title = "Click to enable browser notifications for +3% peak gain signals";
+  }
+}
+
+async function requestNotificationPermission(fromUserClick = false) {
+  if (!("Notification" in window)) return "unsupported";
+  if (Notification.permission === "granted") {
+    updateNotifyButton();
+    if (fromUserClick) {
+      showToast("Browser notifications are already enabled (+3% peak gain alerts).");
+      checkPeakGainNotifications(state.signals);
+    }
+    return "granted";
+  }
+  if (Notification.permission === "denied") {
+    updateNotifyButton();
+    if (fromUserClick) {
+      showToast("Notifications are blocked. Enable them in your browser site settings.", true);
+    }
+    return "denied";
+  }
+  try {
+    const result = await Notification.requestPermission();
+    updateNotifyButton();
+    if (result === "granted") {
+      showToast("Browser notifications enabled for +3% peak gain signals.");
+      checkPeakGainNotifications(state.signals);
+    } else if (fromUserClick && result === "denied") {
+      showToast("Notifications were blocked. You can re-enable them in browser settings.", true);
+    }
+    return result;
+  } catch {
+    updateNotifyButton();
+    return Notification.permission;
+  }
+}
+
+function checkPeakGainNotifications(signals) {
+  if (!Array.isArray(signals) || signals.length === 0) return;
+
+  let changed = false;
+  // Prune IDs that are no longer present in the loaded signal list
+  const liveIds = new Set(signals.map((s) => s.id).filter(Boolean));
+  for (const id of Array.from(notifiedPeakIds)) {
+    if (!liveIds.has(id)) {
+      notifiedPeakIds.delete(id);
+      changed = true;
+    }
+  }
+
+  const canBrowserNotify = "Notification" in window && Notification.permission === "granted";
+  if (!canBrowserNotify) {
+    if (changed) saveNotifiedPeakIds();
+    return;
+  }
+
+  for (const sig of signals) {
+    if (sig.status !== "ACTIVE" || !sig.id) continue;
+    if (notifiedPeakIds.has(sig.id)) continue;
+
+    const highestGain = calcHighestProfitPct(sig);
+    if (highestGain < PEAK_GAIN_ALERT_THRESHOLD_PCT) continue;
+
+    const currentGain = Number(sig.pnl_pct || 0);
+    notifiedPeakIds.add(sig.id);
+    changed = true;
+
+    const title = `${sig.symbol} reached +${highestGain.toFixed(2)}% peak gain`;
+    const body = `Current gain: ${fmtPct(currentGain)} • Peak: +${highestGain.toFixed(2)}% • Score: ${sig.score}`;
+
+    try {
+      const n = new Notification(title, {
+        body,
+        icon: "./favicon.svg?v=2",
+        tag: `peak-gain-${sig.id}`,
+      });
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+    } catch {
+      // Fallback safely if browser rejects Notification constructor
+    }
+
+    showToast(`${sig.symbol} hit +${highestGain.toFixed(2)}% peak (Current: ${fmtPct(currentGain)})`);
+  }
+
+  if (changed) saveNotifiedPeakIds();
 }
 
 function getFilteredSignals(isActive) {
@@ -720,6 +850,14 @@ refreshBtn.addEventListener("click", async () => {
   }, waitMs);
 });
 document.getElementById("exportCsvBtn").addEventListener("click", exportCsv);
+const notifyBtn = document.getElementById("notifyBtn");
+if (notifyBtn) {
+  notifyBtn.addEventListener("click", () => requestNotificationPermission(true));
+}
+updateNotifyButton();
+if ("Notification" in window && Notification.permission === "default") {
+  requestNotificationPermission(false);
+}
 
 const guideModal = document.getElementById("guideModal");
 document.getElementById("openGuideBtn").addEventListener("click", () => guideModal.classList.add("open"));
