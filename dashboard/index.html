@@ -122,6 +122,74 @@
       </div>
     </section>
 
+    <!-- Parallel Model Prediction vs Live Market Analysis -->
+    <section class="panel parallel-section">
+      <div class="panel-head">
+        <div>
+          <div class="section-kicker">• PARALLEL COMPARISON ENGINE (12H HORIZON)</div>
+          <h2>MODEL PREDICTION vs LIVE MARKET</h2>
+        </div>
+        <span class="model-tag" id="parallelTsTag">Snapshot: —</span>
+      </div>
+
+      <div class="parallel-grid">
+        <!-- Stream 1: Model Prediction -->
+        <div class="stream-card stream-model">
+          <div class="stream-head">
+            <span class="stream-pill pill-model">Stream 1 • Model Prediction</span>
+            <span class="muted">Immutable • 12h Forecast</span>
+          </div>
+          <div class="stream-kv" id="modelPredStream">
+            <div class="muted">Loading model prediction…</div>
+          </div>
+        </div>
+
+        <!-- Stream 2: Live Market Reality -->
+        <div class="stream-card stream-live">
+          <div class="stream-head">
+            <span class="stream-pill pill-live">Stream 2 • Live Market Reality</span>
+            <span class="muted">Observed • Same Timestamp</span>
+          </div>
+          <div class="stream-kv" id="liveMarketStream">
+            <div class="muted">Loading live market observation…</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Parallel Conclusion Bar -->
+      <div class="parallel-conclusion" id="parallelConclusion">
+        <div class="muted">Loading parallel comparison conclusion…</div>
+      </div>
+
+      <!-- Historical Accuracy Metrics (Evaluated 12h Outcomes Only) -->
+      <div class="acc-strip" id="accuracyStrip">
+        <div class="muted">Loading historical 12h accuracy…</div>
+      </div>
+
+      <!-- Recent Parallel Comparison History -->
+      <div class="table-wrap" style="margin-top: 14px;">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Snapshot (BDT)</th>
+              <th>Model (12h)</th>
+              <th>Live Now</th>
+              <th>State</th>
+              <th class="num">Def %</th>
+              <th class="num">Base Price</th>
+              <th>12h Outcome</th>
+              <th class="num">12h Return</th>
+              <th class="num">12h Max DD</th>
+              <th>Correct?</th>
+            </tr>
+          </thead>
+          <tbody id="parallelHistoryBody">
+            <tr><td colspan="10" class="muted center">Loading comparison history…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <!-- Multi-Timeframe Health Matrix -->
     <section class="panel">
       <div class="panel-head">

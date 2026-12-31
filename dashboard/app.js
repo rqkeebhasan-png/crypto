@@ -18,6 +18,8 @@ const state = {
   tfs: [],
   events: [],
   snapshots: [],
+  parallel: [],
+  accuracy: null,
   loading: false,
   error: null,
   countdown: REFRESH_INTERVAL_SEC,
@@ -106,11 +108,13 @@ async function fetchAllData() {
   state.loading = true;
   state.error = null;
   try {
-    const [trendRows, tfRows, eventRows, snapRows] = await Promise.all([
+    const [trendRows, tfRows, eventRows, snapRows, parallelRows, accRows] = await Promise.all([
       sbGet("/rest/v1/btc_trend_state?select=*&id=eq.1"),
       sbGet("/rest/v1/btc_timeframe_state?select=*"),
       sbGet("/rest/v1/btc_regime_events?select=*&order=created_at.desc&limit=20"),
       sbGet("/rest/v1/btc_trend_snapshots?select=*&order=created_at.desc&limit=24"),
+      sbGet("/rest/v1/v_btc_parallel_latest?select=*&order=snapshot_ts.desc&limit=20"),
+      sbGet("/rest/v1/v_btc_model_accuracy?select=*"),
     ]);
     state.trend = trendRows?.[0] || null;
     state.tfs = (tfRows || []).sort(
@@ -118,6 +122,8 @@ async function fetchAllData() {
     );
     state.events = eventRows || [];
     state.snapshots = snapRows || [];
+    state.parallel = parallelRows || [];
+    state.accuracy = accRows?.[0] || null;
   } catch (err) {
     state.error = err.message || String(err);
   } finally {
@@ -419,6 +425,160 @@ function renderSnapshots() {
     .join("");
 }
 
+function renderParallel() {
+  const latest = state.parallel[0];
+  const tsTag = document.getElementById("parallelTsTag");
+  const modelEl = document.getElementById("modelPredStream");
+  const liveEl = document.getElementById("liveMarketStream");
+  const concEl = document.getElementById("parallelConclusion");
+  const accEl = document.getElementById("accuracyStrip");
+  const tbody = document.getElementById("parallelHistoryBody");
+
+  if (!latest) {
+    if (tsTag) tsTag.textContent = "Snapshot: —";
+    if (modelEl) modelEl.innerHTML = `<div class="muted">No parallel snapshot recorded yet.</div>`;
+    if (liveEl) liveEl.innerHTML = `<div class="muted">Waiting for first 15m snapshot…</div>`;
+    if (concEl) concEl.innerHTML = `<div class="muted">Comparison will appear once recorded.</div>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="muted center">No comparison records yet.</td></tr>`;
+    return;
+  }
+
+  if (tsTag) tsTag.textContent = `Snapshot: ${fmtTimeBDT(latest.snapshot_ts)} (12h horizon)`;
+
+  // Stream 1: Model Prediction
+  modelEl.innerHTML = `
+    <div class="kv-item">
+      <span class="kv-label">Defensive Prob</span>
+      <span class="kv-val">${Math.round(Number(latest.defensive_prob_pct || 0))}%</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Risk Level</span>
+      <span class="kv-val">${escapeHtml(latest.risk_level)}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Predicted Direction</span>
+      <span class="kv-val">${trendBadge(latest.predicted_direction)}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Predicted Momentum</span>
+      <span class="kv-val">${trendBadge(latest.predicted_momentum)}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Early Warning</span>
+      <span class="kv-val">${escapeHtml(String(latest.early_warning || "NONE").replaceAll("_", " "))}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Reversal Risk</span>
+      <span class="kv-val">${fmtNum(latest.reversal_risk, 1)}%</span>
+    </div>
+  `;
+
+  // Stream 2: Live Market Reality
+  const tfsObj = latest.tf_trends || {};
+  const tfLine = TF_ORDER.map((tf) => {
+    const tr = tfsObj[tf]?.trend || "—";
+    const short = tr === "BULLISH" ? "BULL" : tr === "BEARISH" ? "BEAR" : "SIDE";
+    return `${tf}:${short}`;
+  }).join("  •  ");
+
+  liveEl.innerHTML = `
+    <div class="kv-item">
+      <span class="kv-label">Live BTC Price</span>
+      <span class="kv-val">${fmtPrice(latest.live_btc_price)}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Actual Direction (Now)</span>
+      <span class="kv-val">${trendBadge(latest.actual_direction_now)}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Actual Momentum</span>
+      <span class="kv-val">${trendBadge(latest.actual_momentum)}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Volatility (1h ATR%)</span>
+      <span class="kv-val">${latest.actual_volatility_pct !== null ? fmtNum(latest.actual_volatility_pct, 2) + "%" : "—"}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Market Structure</span>
+      <span class="kv-val">${escapeHtml(String(latest.market_structure || "RANGING").replaceAll("_", " "))}</span>
+    </div>
+    <div class="kv-item">
+      <span class="kv-label">Move 1h / 4h / 24h</span>
+      <span class="kv-val">${fmtPct(latest.move_1h_pct, 1)} / ${fmtPct(latest.move_4h_pct, 1)} / ${fmtPct(latest.move_24h_pct, 1)}</span>
+    </div>
+    <div class="kv-item kv-wide">
+      <span class="kv-label">TF Trends (5m → 1d)</span>
+      <span class="kv-val muted">${escapeHtml(tfLine)}</span>
+    </div>
+  `;
+
+  // Conclusion bar
+  const cState = latest.live_comparison_state || "ALIGNED";
+  const dueText = latest.outcome_status === "EVALUATED"
+    ? `12h Outcome Evaluated: ${latest.actual_12h_direction} (${fmtPct(latest.actual_12h_return_pct, 2)})`
+    : `12h Outcome: PENDING (due ${fmtTimeBDT(latest.evaluation_due_at)})`;
+  concEl.innerHTML = `
+    <div class="conc-left">
+      <span class="conc-state state-${escapeHtml(cState)}">${escapeHtml(cState.replaceAll("_", " "))}</span>
+      <span class="conc-reason">${escapeHtml(latest.comparison_reason || "—")}</span>
+    </div>
+    <div class="conc-right">${escapeHtml(dueText)} • Div: ${latest.divergence_duration_min || 0}m</div>
+  `;
+
+  // Accuracy summary (only EVALUATED 12h outcomes)
+  const acc = state.accuracy || {};
+  accEl.innerHTML = `
+    <div class="acc-card">
+      <div class="acc-label">Evaluated (12h)</div>
+      <div class="acc-val">${acc.evaluated_count ?? 0}</div>
+    </div>
+    <div class="acc-card">
+      <div class="acc-label">Pending (12h)</div>
+      <div class="acc-val">${acc.pending_count ?? 0}</div>
+    </div>
+    <div class="acc-card">
+      <div class="acc-label">Direction Accuracy</div>
+      <div class="acc-val">${acc.direction_accuracy_pct !== null && acc.direction_accuracy_pct !== undefined ? fmtNum(acc.direction_accuracy_pct, 1) + "%" : "—"}</div>
+    </div>
+    <div class="acc-card">
+      <div class="acc-label">Early Warn Hit Rate</div>
+      <div class="acc-val">${acc.ew_hit_rate_pct !== null && acc.ew_hit_rate_pct !== undefined ? fmtNum(acc.ew_hit_rate_pct, 1) + "%" : "—"}</div>
+    </div>
+    <div class="acc-card">
+      <div class="acc-label">Avg Lead Time</div>
+      <div class="acc-val">${acc.avg_lead_minutes !== null && acc.avg_lead_minutes !== undefined ? acc.avg_lead_minutes + "m" : "—"}</div>
+    </div>
+  `;
+
+  // History table
+  tbody.innerHTML = state.parallel
+    .map((r) => {
+      const outcomeCell = r.outcome_status === "EVALUATED"
+        ? trendBadge(r.actual_12h_direction)
+        : `<span class="badge badge-blue">PENDING</span>`;
+      const correctCell = r.direction_correct === true
+        ? `<span class="pos">YES</span>`
+        : r.direction_correct === false
+          ? `<span class="neg">NO</span>`
+          : `<span class="muted">—</span>`;
+      return `
+        <tr>
+          <td class="muted">${fmtTimeBDT(r.snapshot_ts)}</td>
+          <td>${trendBadge(r.predicted_direction)}</td>
+          <td>${trendBadge(r.actual_direction_now)}</td>
+          <td><span class="conc-state state-${escapeHtml(r.live_comparison_state)}" style="font-size:10px;padding:2px 8px;">${escapeHtml(String(r.live_comparison_state).replaceAll("_", " "))}</span></td>
+          <td class="num">${Math.round(Number(r.defensive_prob_pct || 0))}%</td>
+          <td class="num">${fmtPrice(r.base_btc_price)}</td>
+          <td>${outcomeCell}</td>
+          <td class="num">${pctSpan(r.actual_12h_return_pct)}</td>
+          <td class="num">${pctSpan(r.actual_12h_max_drawdown_pct)}</td>
+          <td>${correctCell}</td>
+        </tr>
+      `;
+    })
+    .join("");
+}
+
 function render() {
   const errEl = document.getElementById("errorBanner");
   if (state.error) {
@@ -429,6 +589,7 @@ function render() {
   }
   renderHero();
   renderBreakdown();
+  renderParallel();
   renderMtfTable();
   renderEvents();
   renderSnapshots();
