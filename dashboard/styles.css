@@ -1471,39 +1471,137 @@ tbody tr:hover {
   }
 }
 
-.seq-badge {
-  display: inline-block;
-  margin-right: 6px;
-  padding: 2px 7px;
-  border-radius: 999px;
+/* =========================
+   BTC Trend Monitor Additions
+   ========================= */
+.kpi-horizons {
+  font-size: 18px !important;
+  letter-spacing: -0.02em;
+}
+
+.kpi-shift {
+  font-size: 22px !important;
+}
+
+.btc-reason-chip {
   font-family: var(--mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: #0b4f8a;
-  background: rgba(12, 110, 180, 0.12);
-  border: 1px solid rgba(12, 110, 180, 0.25);
-  vertical-align: middle;
-}
-
-.btn-close-all {
-  background: rgba(225, 29, 72, 0.08);
-  color: #be123c;
-  border: 1px solid rgba(225, 29, 72, 0.28);
-  border-radius: 10px;
-  padding: 7px 12px;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 6px 12px;
   white-space: nowrap;
-  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
 
-.btn-close-all:hover:not(:disabled) {
-  background: rgba(225, 29, 72, 0.16);
-  border-color: rgba(225, 29, 72, 0.45);
+.btc-str-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
-.btn-close-all:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
+.btc-str-bar {
+  width: 68px;
+  height: 7px;
+  background: var(--bg-muted);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.btc-str-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+.btc-cfg-grid {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.btc-cfg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.btc-cfg-row strong {
+  font-family: var(--mono);
+  color: var(--text);
+}
+
+.btc-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(15, 22, 33, 0.56);
+  backdrop-filter: blur(4px);
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.btc-modal-card {
+  width: 100%;
+  max-width: 640px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  box-shadow: 0 24px 60px rgba(15, 22, 33, 0.28);
+  overflow: hidden;
+}
+
+.btc-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.btc-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-elev);
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.btc-modal-body {
+  padding: 18px 20px 22px;
+  color: var(--text-dim);
+  display: grid;
+  gap: 10px;
+}
+
+.btc-modal-body ul {
+  padding-left: 18px;
+  display: grid;
+  gap: 8px;
+}
+
+.pill-bull {
+  background: rgba(5, 150, 105, 0.28);
+  color: #ecfdf5;
+  border: 1px solid rgba(167, 243, 208, 0.45);
+}
+
+.pill-bear {
+  background: rgba(225, 29, 72, 0.28);
+  color: #fff1f2;
+  border: 1px solid rgba(254, 205, 211, 0.45);
+}
+
+.pill-neut {
+  background: rgba(255, 255, 255, 0.16);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.28);
 }

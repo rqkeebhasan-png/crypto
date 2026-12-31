@@ -1,11 +1,9 @@
-// Automated 24/7 Crypto Signal Dashboard
-// Reads live data directly from Supabase Postgres (populated 24/7 by pg_cron + pg_net)
+// BTC Trend Monitor Dashboard (Strictly Read-Only, BTC-Only)
+// Reads live data directly from Supabase Postgres (populated by pg_cron + pg_net)
 
 const SUPABASE_URL = "https://fexmblxilqthhpoewaej.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_DRKj7sROCk9fXsgULRlhDw_FvvReMob";
 const REFRESH_INTERVAL_SEC = 15;
-const PEAK_GAIN_ALERT_THRESHOLD_PCT = 3.0;
-const NOTIFIED_STORAGE_KEY = "signalpulse_peak3_notified_ids";
 
 const HEADERS = {
   apikey: SUPABASE_PUBLISHABLE_KEY,
@@ -13,75 +11,66 @@ const HEADERS = {
   "Content-Type": "application/json",
 };
 
-const STRATEGY_META = {
-  CRT_SCALP: { label: "CRT Scalp", cls: "badge-violet" },
-  SESSION_FVG: { label: "Session FVG", cls: "badge-blue" },
-  SWING_FIB_FVG: { label: "Swing Fib+FVG", cls: "badge-amber" },
-  PUMP_INTEL: { label: "Pump Intel", cls: "badge-emerald" },
-};
+const TF_ORDER = ["5m", "15m", "1h", "4h", "1d"];
 
 const state = {
-  tab: "active",
-  signals: [],
-  snapshot: null,
-  stats: null,
-  equityCurve: null,
+  tab: "matrix",
+  trendState: null,
+  timeframes: [],
+  snapshots: [],
+  events: [],
   logs: [],
-  screener: [],
-  search: "",
-  strategyFilter: "ALL",
-  outcomeFilter: "ALL",
-  simSizeUsd: 100,
+  config: null,
   countdown: REFRESH_INTERVAL_SEC,
   loading: false,
   error: null,
-  openReasons: new Set(),
-  closingIds: new Set(),
-  closingAll: false,
 };
 
 function fmtPrice(val) {
   const n = Number(val);
-  if (!Number.isFinite(n)) return "-";
-  if (n >= 1000) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  if (n >= 10) return n.toFixed(4);
-  if (n >= 1) return n.toFixed(5);
-  if (n >= 0.01) return n.toFixed(6);
-  if (n >= 0.0001) return n.toFixed(7);
-  return n.toFixed(8);
+  if (!Number.isFinite(n) || n === 0) return "—";
+  return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function fmtUsd(val) {
   const n = Number(val);
-  if (!Number.isFinite(n)) return "-";
+  if (!Number.isFinite(n) || n <= 0) return "—";
   if (n >= 1e9) return `$${(n / 1e9).toFixed(2)}B`;
   if (n >= 1e6) return `$${(n / 1e6).toFixed(1)}M`;
-  if (n >= 1e3) return `$${(n / 1e3).toFixed(0)}K`;
   return `$${n.toFixed(0)}`;
 }
 
-function fmtPct(val, sign = true) {
+function fmtPct(val, sign = true, digits = 2) {
+  if (val === null || val === undefined || val === "") return "—";
   const n = Number(val);
-  if (!Number.isFinite(n)) return "-";
+  if (!Number.isFinite(n)) return "—";
   const prefix = sign && n > 0 ? "+" : "";
-  return `${prefix}${n.toFixed(2)}%`;
+  return `${prefix}${n.toFixed(digits)}%`;
+}
+
+function fmtFunding(val) {
+  if (val === null || val === undefined) return "—";
+  const n = Number(val) * 100;
+  if (!Number.isFinite(n)) return "—";
+  return `${n >= 0 ? "+" : ""}${n.toFixed(4)}%`;
 }
 
 function fmtDateTime(iso) {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  return d.toLocaleString("en-GB", {
-    timeZone: "Asia/Dhaka",
-    month: "short",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: true,
-  }) + " BDT";
+  if (!iso) return "—";
+  return (
+    new Date(iso).toLocaleString("en-GB", {
+      timeZone: "Asia/Dhaka",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: true,
+    }) + " BDT"
+  );
 }
 
 function fmtRelative(iso) {
-  if (!iso) return "-";
+  if (!iso) return "—";
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
   if (diffSec < 60) return `${diffSec}s ago`;
   const m = Math.floor(diffSec / 60);
@@ -89,25 +78,6 @@ function fmtRelative(iso) {
   const h = Math.floor(m / 60);
   if (h < 24) return `${h}h ${m % 60}m ago`;
   return `${Math.floor(h / 24)}d ${h % 24}h ago`;
-}
-
-function fmtRemaining(iso) {
-  if (!iso) return "-";
-  const diffMs = new Date(iso).getTime() - Date.now();
-  if (diffMs <= 0) return "Expiring…";
-  const m = Math.floor(diffMs / 60000);
-  const h = Math.floor(m / 60);
-  if (h >= 24) return `${Math.floor(h / 24)}d ${h % 24}h left`;
-  return `${h}h ${m % 60}m left`;
-}
-
-function fmtDuration(startIso, endIso) {
-  if (!startIso || !endIso) return "-";
-  const mins = Math.max(1, Math.round((new Date(endIso) - new Date(startIso)) / 60000));
-  if (mins < 60) return `${mins}m`;
-  const h = Math.floor(mins / 60);
-  if (h < 24) return `${h}h ${mins % 60}m`;
-  return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
 function escapeHtml(s) {
@@ -118,98 +88,23 @@ function escapeHtml(s) {
     .replaceAll('"', "&quot;");
 }
 
+function modeBadge(mode) {
+  const m = mode || "SIDEWAYS";
+  const cls = m === "BULLISH" ? "badge-emerald" : m === "BEARISH" ? "badge-rose" : "badge-amber";
+  return `<span class="badge ${cls}">${escapeHtml(m)}</span>`;
+}
+
+function pctCell(val) {
+  if (val === null || val === undefined || val === "") return `<span style="color:var(--text-muted)">—</span>`;
+  const n = Number(val);
+  const color = n > 0 ? "var(--emerald)" : n < 0 ? "var(--rose)" : "var(--text-muted)";
+  return `<span style="color:${color};font-family:var(--mono);font-weight:600;">${fmtPct(n, true, 2)}</span>`;
+}
+
 async function sbGet(path) {
   const res = await fetch(`${SUPABASE_URL}${path}`, { headers: HEADERS });
   if (!res.ok) throw new Error(`Supabase HTTP ${res.status}`);
   return res.json();
-}
-
-async function sbRpc(fnName, params = {}) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
-    method: "POST",
-    headers: HEADERS,
-    body: JSON.stringify(params),
-  });
-  if (!res.ok) throw new Error(`RPC ${fnName} HTTP ${res.status}`);
-  return res.json();
-}
-
-let toastTimer = null;
-function showToast(message, isError = false) {
-  const el = document.getElementById("toastBanner");
-  if (!el) return;
-  el.textContent = message;
-  el.classList.toggle("is-error", isError);
-  el.classList.remove("hidden");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => {
-    el.classList.add("hidden");
-  }, 5500);
-}
-
-async function handleManualTakeProfit(sig) {
-  if (!sig || state.closingIds.has(sig.id)) return;
-  const pnl = Number(sig.pnl_pct || 0);
-  const usdPnl = (state.simSizeUsd * pnl) / 100;
-  const usdStr = `${usdPnl >= 0 ? "+" : "-"}$${Math.abs(usdPnl).toFixed(2)}`;
-  const confirmed = window.confirm(
-    `Manually close ${sig.symbol} as TP_HIT at the current market price (~$${fmtPrice(sig.current_price)}, ${fmtPct(pnl)} / ${usdStr})?`
-  );
-  if (!confirmed) return;
-
-  state.closingIds.add(sig.id);
-  renderActiveSignals();
-
-  try {
-    const result = await sbRpc("manual_take_profit", { p_signal_id: sig.id });
-    if (!result || result.ok !== true) {
-      throw new Error(result?.error || "Could not close signal as TP_HIT");
-    }
-    showToast(
-      `Manually closed ${result.symbol || sig.symbol} as TP_HIT at $${fmtPrice(result.exit_price)} (${fmtPct(result.pnl_pct)}).`
-    );
-    await fetchAllData();
-  } catch (err) {
-    showToast(`Take Profit failed for ${sig.symbol}: ${err.message || err}`, true);
-  } finally {
-    state.closingIds.delete(sig.id);
-    if (state.tab === "active") renderActiveSignals();
-  }
-}
-
-async function handleCloseAllActive() {
-  const activeCount = Number(state.stats?.active_count || state.signals.filter((s) => s.status === "ACTIVE").length || 0);
-  if (state.closingAll || activeCount === 0) return;
-
-  const confirmed = window.confirm(
-    `Close all ${activeCount} currently active signal${activeCount === 1 ? "" : "s"} as EXPIRED at their current market prices?`
-  );
-  if (!confirmed) return;
-
-  state.closingAll = true;
-  updateCloseAllButton();
-
-  try {
-    const result = await sbRpc("close_all_active_signals", { p_reset_seq: false });
-    if (!result || result.ok !== true) {
-      throw new Error(result?.error || "Could not close active signals");
-    }
-    showToast(`Closed ${result.closed_count ?? activeCount} active signal(s) as EXPIRED.`);
-    await fetchAllData();
-  } catch (err) {
-    showToast(`Close All failed: ${err.message || err}`, true);
-  } finally {
-    state.closingAll = false;
-    updateCloseAllButton();
-  }
-}
-
-function updateCloseAllButton() {
-  const btn = document.getElementById("closeAllBtn");
-  if (!btn) return;
-  const activeCount = state.signals.filter((s) => s.status === "ACTIVE").length;
-  btn.disabled = state.closingAll || activeCount === 0;
-  btn.textContent = state.closingAll ? "Closing…" : activeCount > 0 ? `Close All (${activeCount})` : "Close All";
 }
 
 async function fetchAllData() {
@@ -217,23 +112,21 @@ async function fetchAllData() {
   state.loading = true;
   state.error = null;
   try {
-    const [signals, snapshots, stats, equityCurve, logs, screener] = await Promise.all([
-      sbGet("/rest/v1/signals?select=*&order=generated_at.desc&limit=500"),
-      sbGet("/rest/v1/market_snapshots?select=*&order=created_at.desc&limit=1"),
-      sbRpc("get_signal_stats"),
-      sbRpc("get_equity_curve"),
-      sbGet("/rest/v1/scan_logs?select=*&order=created_at.desc&limit=30"),
-      sbGet(
-        "/rest/v1/market_universe_cache?select=*&quote_volume_usd=gte.1000000&order=last_scanned_at.desc.nullslast,volatility_pct.desc&limit=80"
-      ),
+    const [trendRows, tfRows, snapshots, events, logs, configRows] = await Promise.all([
+      sbGet("/rest/v1/btc_trend_state?select=*&limit=1"),
+      sbGet("/rest/v1/btc_timeframe_state?select=*"),
+      sbGet("/rest/v1/btc_trend_snapshots?select=*&order=created_at.desc&limit=120"),
+      sbGet("/rest/v1/btc_regime_events?select=*&order=created_at.desc&limit=100"),
+      sbGet("/rest/v1/btc_monitor_logs?select=*&order=created_at.desc&limit=40"),
+      sbGet("/rest/v1/btc_config?select=*&limit=1"),
     ]);
-    state.signals = signals || [];
-    state.snapshot = snapshots?.[0] || null;
-    state.stats = stats || null;
-    state.equityCurve = equityCurve || null;
+
+    state.trendState = trendRows?.[0] || null;
+    state.timeframes = (tfRows || []).sort((a, b) => TF_ORDER.indexOf(a.timeframe) - TF_ORDER.indexOf(b.timeframe));
+    state.snapshots = snapshots || [];
+    state.events = events || [];
     state.logs = logs || [];
-    state.screener = screener || [];
-    checkPeakGainNotifications(state.signals);
+    state.config = configRows?.[0] || null;
   } catch (err) {
     state.error = err.message || String(err);
   } finally {
@@ -244,15 +137,7 @@ async function fetchAllData() {
 }
 
 function renderTelemetry() {
-  const snap = state.snapshot;
-  const latestLog = state.logs[0];
-  const hbEl = document.getElementById("heartbeatText");
-  if (hbEl) {
-    hbEl.textContent = latestLog
-      ? `Last scan ${fmtRelative(latestLog.created_at)} • ${latestLog.coins_scanned} pairs • Next in ${state.countdown}s`
-      : `Connecting… (${state.countdown}s)`;
-  }
-
+  const ts = state.trendState;
   const errEl = document.getElementById("errorBanner");
   if (errEl) {
     if (state.error) {
@@ -263,666 +148,318 @@ function renderTelemetry() {
     }
   }
 
-  if (!snap) return;
+  const hbEl = document.getElementById("heartbeatText");
+  if (hbEl) {
+    hbEl.textContent = ts
+      ? `Updated ${fmtRelative(ts.updated_at)} • ${String(ts.exchange_source || "binance").toUpperCase()} • Next refresh in ${state.countdown}s`
+      : `Connecting… (${state.countdown}s)`;
+  }
 
-  const btcChg = Number(snap.btc_change_24h || 0);
+  if (!ts) return;
+
+  document.getElementById("modelBadge").textContent = `BTC-Only • ${ts.model_version || "v1.0-backtested"}`;
+
+  const chg = Number(ts.btc_change_24h || 0);
   document.getElementById("btcPriceVal").innerHTML = `
-    $${fmtPrice(snap.btc_price)}
-    <span class="badge ${btcChg >= 0 ? "badge-emerald" : "badge-rose"}">${fmtPct(btcChg)}</span>
+    $${fmtPrice(ts.btc_price)}
+    <span class="badge ${chg >= 0 ? "badge-emerald" : "badge-rose"}">${fmtPct(chg)}</span>
   `;
 
-  const mode = snap.market_mode || "SIDEWAYS";
-  const modeCls = mode === "ATTACKING" ? "badge-emerald" : mode === "DEFENSIVE" ? "badge-rose" : "badge-amber";
-  document.getElementById("marketModeVal").innerHTML = `
-    <span class="badge ${modeCls}">${escapeHtml(mode)}</span>
-    <span style="font-size:11px;color:var(--text-muted);font-family:var(--sans);font-weight:500;">
-      ${mode === "ATTACKING" ? "Bullish bias" : mode === "DEFENSIVE" ? "Caution mode" : "Selective range"}
+  document.getElementById("overallModeVal").innerHTML = `
+    ${modeBadge(ts.overall_mode)}
+    <span style="font-size:11px;color:rgba(255,255,255,0.78);font-weight:500;">
+      since ${fmtRelative(ts.mode_since)}
     </span>
   `;
 
-  const order = ["1M", "1w", "1d", "4h", "1h", "15m"];
-  const trends = snap.btc_trends || {};
-  document.getElementById("btcMtfVal").innerHTML = order
+  document.getElementById("btcMtfVal").innerHTML = state.timeframes
     .map((tf) => {
-      const t = trends[tf] || "NEUTRAL";
-      return `<span class="tf-pill ${t}" title="${tf}: ${t}">${tf} ${t === "BULLISH" ? "▲" : t === "BEARISH" ? "▼" : "●"}</span>`;
+      const cls = tf.trend_label === "BULLISH" ? "pill-bull" : tf.trend_label === "BEARISH" ? "pill-bear" : "pill-neut";
+      const arrow = tf.trend_label === "BULLISH" ? "▲" : tf.trend_label === "BEARISH" ? "▼" : "●";
+      return `<span class="mtf-pill ${cls}">${escapeHtml(tf.timeframe)} ${arrow}</span>`;
     })
-    .join("");
+    .join("") || "—";
 
-  const sess = snap.session_name || "OFF_HOURS";
-  const sessLabel = sess === "NEW_YORK" ? "NEW YORK (PRIME)" : sess === "ASIA" ? "ASIA (FILTER)" : "OFF HOURS";
-  const sessCls = sess === "NEW_YORK" ? "badge-emerald" : sess === "ASIA" ? "badge-blue" : "badge-neutral";
+  document.getElementById("volFundingVal").innerHTML = `
+    <span style="font-family:var(--mono)">${fmtUsd(ts.btc_volume_24h_usd)}</span>
+    <span style="font-size:11px;color:rgba(255,255,255,0.78);">FR ${fmtFunding(ts.funding_rate)}</span>
+  `;
+
   document.getElementById("sessionVal").innerHTML = `
-    <span class="badge ${sessCls}">${sessLabel}</span>
-    ${snap.is_weekend ? `<span class="badge badge-amber">WEEKEND</span>` : ""}
+    <span>${escapeHtml(ts.session_name || "OFF_HOURS")}</span>
+    <span class="badge ${ts.is_weekend ? "badge-amber" : "badge-blue"}">${ts.is_weekend ? "Weekend" : "Weekday"}</span>
   `;
 
-  document.getElementById("universeVal").innerHTML = `
-    <span>${snap.total_coins_scanned || 0}</span>
-    <span style="font-size:11px;color:var(--text-muted);font-family:var(--sans);font-weight:500;">
-      ${snap.volatile_candidates || 0} volatile • ${snap.negative_funding_count || 0} neg funding
-    </span>
-  `;
+  // KPI cards
+  const score = Number(ts.overall_score || 0);
+  document.getElementById("kpiScore").textContent = `${score > 0 ? "+" : ""}${score.toFixed(1)}`;
+  document.getElementById("kpiScoreSub").textContent =
+    score >= 30 ? "Bullish zone (≥ +30)" : score <= -30 ? "Bearish zone (≤ -30)" : "Neutral / deadband zone";
+
+  const str = Number(ts.strength_score || 0);
+  document.getElementById("kpiStrength").textContent = `${str.toFixed(1)}`;
+  document.getElementById("kpiStrengthSub").textContent =
+    str >= 75 ? "Strong conviction" : str >= 50 ? "Moderate trend" : str >= 25 ? "Weak / developing" : "Choppy / range";
+
+  const shortTag = (ts.short_term_trend || "SIDEWAYS").slice(0, 4);
+  const medTag = (ts.medium_term_trend || "SIDEWAYS").slice(0, 4);
+  const longTag = (ts.long_term_trend || "SIDEWAYS").slice(0, 4);
+  document.getElementById("kpiHorizons").textContent = `${shortTag} / ${medTag} / ${longTag}`;
+  document.getElementById("kpiPendingSub").textContent = ts.pending_mode
+    ? `Confirming ${ts.pending_mode} (${ts.pending_confirm_count || 0}/${state.config?.confirm_bars_overall || 2})`
+    : "No pending regime change";
+
+  const shiftLabel = ts.early_shift === "EARLY_BULLISH_SHIFT"
+    ? "EARLY BULL"
+    : ts.early_shift === "EARLY_BEARISH_SHIFT"
+      ? "EARLY BEAR"
+      : "NONE";
+  document.getElementById("kpiEarlyShift").textContent = shiftLabel;
+  document.getElementById("kpiReversalSub").textContent = `Reversal risk: ${Number(ts.reversal_risk || 0).toFixed(0)}%`;
+
+  document.getElementById("kpiDataStatus").textContent = ts.data_status || "OK";
+  document.getElementById("kpiSourceSub").textContent = `Source: ${ts.exchange_source || "binance"} • Live`;
+
+  document.getElementById("reasonSummaryChip").textContent = ts.reason_summary || "—";
+  document.getElementById("tabSnapCount").textContent = state.snapshots.length;
+  document.getElementById("tabEventCount").textContent = state.events.length;
 }
 
-function renderKPIs() {
-  const s = state.stats || {};
-  const activeCount = Number(s.active_count || 0);
-  const unreal = Number(s.active_unrealized_pnl_pct || 0);
-  const completed = Number(s.completed_count || 0);
-  const winRate = Number(s.win_rate_pct || 0);
-  const cumPnl = Number(s.cumulative_pnl_pct || 0);
-  const avgPnl = Number(s.avg_pnl_pct || 0);
-  const pf = Number(s.profit_factor || 0);
-  const avgRr = Number(s.avg_rr || 0);
-
-  document.getElementById("kpiActive").textContent = activeCount;
-  document.getElementById("kpiActiveSub").innerHTML = `Live sum: <span class="${unreal >= 0 ? "pos" : "neg"} mono">${fmtPct(unreal)}</span>`;
-
-  document.getElementById("kpiWinRate").textContent = `${winRate.toFixed(1)}%`;
-  document.getElementById("kpiWinRate").className = `kpi-value ${winRate >= 55 ? "pos" : winRate > 0 ? "warn" : ""}`;
-  document.getElementById("kpiWinSub").textContent = `${s.tp_count || 0} wins vs ${s.sl_count || 0} losses`;
-
-  document.getElementById("kpiCompleted").textContent = completed;
-  document.getElementById("kpiCompletedSub").innerHTML = `
-    <span class="pos">${s.tp_count || 0} TP</span> •
-    <span class="neg">${s.sl_count || 0} SL</span> •
-    <span>${s.expired_count || 0} Exp</span>
-  `;
-
-  document.getElementById("kpiCumPnl").textContent = fmtPct(cumPnl);
-  document.getElementById("kpiCumPnl").className = `kpi-value ${cumPnl >= 0 ? "pos" : "neg"}`;
-  document.getElementById("kpiAvgPnl").textContent = `Avg per trade: ${fmtPct(avgPnl)}`;
-
-  document.getElementById("kpiPf").textContent = pf >= 99 ? "∞" : pf.toFixed(2);
-  document.getElementById("kpiRr").textContent = `Avg R:R ${avgRr.toFixed(2)}:1`;
-
-  document.getElementById("tabActiveCount").textContent = activeCount;
-  document.getElementById("tabHistoryCount").textContent = completed;
-  document.getElementById("tabScreenerCount").textContent = state.screener.length;
-  updateCloseAllButton();
-}
-
-function calcHighestProfitPct(sig) {
-  const entry = Number(sig.entry_price);
-  const highSeen = Number(sig.high_price_seen);
-  if (!Number.isFinite(entry) || entry <= 0 || !Number.isFinite(highSeen)) return 0;
-  return Math.max(0, ((highSeen - entry) / entry) * 100);
-}
-
-function loadNotifiedPeakIds() {
-  try {
-    const raw = localStorage.getItem(NOTIFIED_STORAGE_KEY);
-    const parsed = raw ? JSON.parse(raw) : [];
-    return new Set(Array.isArray(parsed) ? parsed : []);
-  } catch {
-    return new Set();
-  }
-}
-
-const notifiedPeakIds = loadNotifiedPeakIds();
-
-function saveNotifiedPeakIds() {
-  try {
-    localStorage.setItem(NOTIFIED_STORAGE_KEY, JSON.stringify(Array.from(notifiedPeakIds)));
-  } catch {
-    // Ignore storage quota/privacy mode errors
-  }
-}
-
-function updateNotifyButton() {
-  const btn = document.getElementById("notifyBtn");
-  if (!btn) return;
-  if (!("Notification" in window)) {
-    btn.textContent = "Alerts Unsupported";
-    btn.disabled = true;
-    return;
-  }
-  const perm = Notification.permission;
-  if (perm === "granted") {
-    btn.textContent = "Alerts On";
-    btn.title = "Browser notifications active for signals reaching +3% peak gain";
-  } else if (perm === "denied") {
-    btn.textContent = "Alerts Blocked";
-    btn.title = "Notifications are blocked in your browser site settings";
-  } else {
-    btn.textContent = "Enable Alerts";
-    btn.title = "Click to enable browser notifications for +3% peak gain signals";
-  }
-}
-
-async function requestNotificationPermission(fromUserClick = false) {
-  if (!("Notification" in window)) return "unsupported";
-  if (Notification.permission === "granted") {
-    updateNotifyButton();
-    if (fromUserClick) {
-      showToast("Browser notifications are already enabled (+3% peak gain alerts).");
-      checkPeakGainNotifications(state.signals);
-    }
-    return "granted";
-  }
-  if (Notification.permission === "denied") {
-    updateNotifyButton();
-    if (fromUserClick) {
-      showToast("Notifications are blocked. Enable them in your browser site settings.", true);
-    }
-    return "denied";
-  }
-  try {
-    const result = await Notification.requestPermission();
-    updateNotifyButton();
-    if (result === "granted") {
-      showToast("Browser notifications enabled for +3% peak gain signals.");
-      checkPeakGainNotifications(state.signals);
-    } else if (fromUserClick && result === "denied") {
-      showToast("Notifications were blocked. You can re-enable them in browser settings.", true);
-    }
-    return result;
-  } catch {
-    updateNotifyButton();
-    return Notification.permission;
-  }
-}
-
-function checkPeakGainNotifications(signals) {
-  if (!Array.isArray(signals) || signals.length === 0) return;
-
-  let changed = false;
-  // Prune IDs that are no longer present in the loaded signal list
-  const liveIds = new Set(signals.map((s) => s.id).filter(Boolean));
-  for (const id of Array.from(notifiedPeakIds)) {
-    if (!liveIds.has(id)) {
-      notifiedPeakIds.delete(id);
-      changed = true;
-    }
-  }
-
-  const canBrowserNotify = "Notification" in window && Notification.permission === "granted";
-  if (!canBrowserNotify) {
-    if (changed) saveNotifiedPeakIds();
+function renderMatrix() {
+  const body = document.getElementById("matrixBody");
+  if (!body) return;
+  if (state.timeframes.length === 0) {
+    body.innerHTML = `<tr><td colspan="15" style="text-align:center;color:var(--text-muted);padding:24px;">Waiting for BTC timeframe data…</td></tr>`;
     return;
   }
 
-  for (const sig of signals) {
-    if (sig.status !== "ACTIVE" || !sig.id) continue;
-    if (notifiedPeakIds.has(sig.id)) continue;
-
-    const highestGain = calcHighestProfitPct(sig);
-    if (highestGain < PEAK_GAIN_ALERT_THRESHOLD_PCT) continue;
-
-    const currentGain = Number(sig.pnl_pct || 0);
-    notifiedPeakIds.add(sig.id);
-    changed = true;
-
-    const title = `${sig.symbol} reached +${highestGain.toFixed(2)}% peak gain`;
-    const body = `Current gain: ${fmtPct(currentGain)} • Peak: +${highestGain.toFixed(2)}% • Score: ${sig.score}`;
-
-    try {
-      const n = new Notification(title, {
-        body,
-        icon: "./favicon.svg?v=2",
-        tag: `peak-gain-${sig.id}`,
-      });
-      n.onclick = () => {
-        window.focus();
-        n.close();
-      };
-    } catch {
-      // Fallback safely if browser rejects Notification constructor
-    }
-
-    showToast(`${sig.symbol} hit +${highestGain.toFixed(2)}% peak (Current: ${fmtPct(currentGain)})`);
-  }
-
-  if (changed) saveNotifiedPeakIds();
-}
-
-function getFilteredSignals(isActive) {
-  const q = state.search.trim().toUpperCase();
-  return state.signals.filter((sig) => {
-    if (isActive && sig.status !== "ACTIVE") return false;
-    if (!isActive && sig.status === "ACTIVE") return false;
-    if (!isActive && state.outcomeFilter !== "ALL" && sig.status !== state.outcomeFilter) return false;
-    if (state.strategyFilter !== "ALL" && sig.strategy !== state.strategyFilter) return false;
-    if (q && !(sig.symbol || "").includes(q) && !(sig.base_asset || "").includes(q)) return false;
-    return true;
-  });
-}
-
-function compareSignalsChronologicalDesc(a, b) {
-  const seqA = a.signal_seq != null ? Number(a.signal_seq) : null;
-  const seqB = b.signal_seq != null ? Number(b.signal_seq) : null;
-  if (seqA !== null && seqB !== null && seqA !== seqB) return seqB - seqA;
-  if (seqA !== null && seqB === null) return -1;
-  if (seqA === null && seqB !== null) return 1;
-  return new Date(b.generated_at || 0).getTime() - new Date(a.generated_at || 0).getTime();
-}
-
-function renderActiveSignals() {
-  const container = document.getElementById("activeGrid");
-  const rows = getFilteredSignals(true).sort(compareSignalsChronologicalDesc);
-
-  if (rows.length === 0) {
-    container.innerHTML = `
-      <div class="empty" style="grid-column:1/-1;">
-        <h3>No matching active signals</h3>
-        <p>The 24/7 cloud scanner runs every 1 minute and automatically opens signals whenever strategy rules align.</p>
-      </div>`;
-    return;
-  }
-
-  container.innerHTML = rows
-    .map((sig) => {
-      const sm = STRATEGY_META[sig.strategy] || { label: sig.strategy, cls: "badge-neutral" };
-      const pnl = Number(sig.pnl_pct || 0);
-      const usdPnl = (state.simSizeUsd * pnl) / 100;
-      const entry = Number(sig.entry_price);
-      const tp = Number(sig.take_profit_price);
-      const sl = Number(sig.stop_loss_price);
-      const cur = Number(sig.current_price);
-      const totalSpan = tp - sl;
-      const entryPos = totalSpan > 0 ? Math.min(100, Math.max(0, ((entry - sl) / totalSpan) * 100)) : 35;
-      const curPos = totalSpan > 0 ? Math.min(100, Math.max(0, ((cur - sl) / totalSpan) * 100)) : entryPos;
-      const highestProfit = calcHighestProfitPct(sig);
-      const r = sig.reasons || {};
-      const isOpen = state.openReasons.has(sig.id);
-      const isClosing = state.closingIds.has(sig.id);
-
+  body.innerHTML = state.timeframes
+    .map((tf) => {
+      const score = Number(tf.direction_score || 0);
+      const scoreColor = score > 0 ? "var(--emerald)" : score < 0 ? "var(--rose)" : "var(--text-muted)";
+      const str = Math.max(0, Math.min(100, Number(tf.strength_score || 0)));
+      const strColor = str >= 70 ? "var(--emerald)" : str >= 45 ? "var(--blue)" : "var(--amber)";
       return `
-      <div class="signal-card">
-        <div class="signal-head">
-          <div class="coin-title">
-            <div class="coin-avatar">${escapeHtml((sig.base_asset || sig.symbol || "?").slice(0, 4))}</div>
-            <div>
-              <div class="coin-name">${sig.signal_seq != null ? `<span class="seq-badge" title="Signal #${sig.signal_seq}">#${sig.signal_seq}</span>` : ""}${escapeHtml(sig.symbol)}</div>
-              <div class="coin-meta">
-                <span class="badge ${sm.cls}">${escapeHtml(sm.label)}</span>
-                <span class="badge ${sig.tier === "PRO" ? "badge-emerald" : "badge-neutral"}">${escapeHtml(sig.tier)} ${sig.score}</span>
-                <span class="badge badge-neutral">${escapeHtml(sig.timeframe)}</span>
-              </div>
+        <tr>
+          <td><strong style="font-family:var(--mono);font-size:13px;">${escapeHtml(tf.timeframe)}</strong></td>
+          <td><span class="badge badge-blue">${escapeHtml(tf.horizon_group)}</span></td>
+          <td>${modeBadge(tf.trend_label)}</td>
+          <td>${modeBadge(tf.raw_label)}</td>
+          <td style="font-family:var(--mono);font-weight:700;color:${scoreColor};">${score > 0 ? "+" : ""}${score.toFixed(1)}</td>
+          <td>
+            <div class="btc-str-wrap">
+              <span style="font-family:var(--mono);font-weight:600;min-width:34px;">${str.toFixed(0)}</span>
+              <div class="btc-str-bar"><div class="btc-str-fill" style="width:${str}%;background:${strColor};"></div></div>
             </div>
-          </div>
-          <div class="pnl-block">
-            <div class="pnl-pct ${pnl >= 0 ? "pos" : "neg"}">${fmtPct(pnl)}</div>
-            <div class="pnl-usd ${pnl >= 0 ? "pos" : "neg"}">${usdPnl >= 0 ? "+" : "-"}$${Math.abs(usdPnl).toFixed(2)}</div>
-          </div>
-        </div>
-
-        <div class="price-grid">
-          <div class="price-cell">
-            <span class="lbl">Entry</span>
-            <span class="val">$${fmtPrice(entry)}</span>
-            <span class="sub" style="color:var(--text-muted);">SPOT LONG</span>
-          </div>
-          <div class="price-cell">
-            <span class="lbl">Current</span>
-            <span class="val ${pnl >= 0 ? "pos" : "neg"}">$${fmtPrice(cur)}</span>
-            <span class="sub" style="color:var(--text-muted);">Live 1m</span>
-          </div>
-          <div class="price-cell">
-            <span class="lbl">Take Profit</span>
-            <span class="val pos">$${fmtPrice(tp)}</span>
-            <span class="sub pos">+${Number(sig.target_pct || 0).toFixed(2)}%</span>
-          </div>
-          <div class="price-cell">
-            <span class="lbl">Stop Loss</span>
-            <span class="val neg">$${fmtPrice(sl)}</span>
-            <span class="sub neg">-${Number(sig.risk_pct || 0).toFixed(2)}%</span>
-          </div>
-        </div>
-
-        <div class="highest-profit-bar">
-          <span class="hp-label">Highest Profit</span>
-          <span class="hp-right">
-            <span class="hp-value mono ${highestProfit > 0 ? "pos" : ""}">+${highestProfit.toFixed(2)}%</span>
-            <span class="hp-peak mono">Peak $${fmtPrice(sig.high_price_seen)}</span>
-          </span>
-        </div>
-
-        <div class="progress-wrap">
-          <div class="progress-labels">
-            <span class="neg">SL $${fmtPrice(sl)}</span>
-            <span style="color:var(--text-dim);">R:R ${Number(sig.rr_ratio || 0).toFixed(2)}:1 • Size ~${Number(sig.recommended_size_pct || 0).toFixed(0)}%</span>
-            <span class="pos">TP $${fmtPrice(tp)}</span>
-          </div>
-          <div class="progress-track">
-            <div class="progress-entry-tick" style="left:${entryPos.toFixed(1)}%;" title="Entry"></div>
-            <div class="progress-marker" style="left:${curPos.toFixed(1)}%; background:${pnl >= 0 ? "var(--emerald)" : "var(--rose)"};" title="Current price"></div>
-          </div>
-        </div>
-
-        <div class="signal-foot">
-          <span title="${fmtDateTime(sig.generated_at)}">Generated: ${fmtDateTime(sig.generated_at)}</span>
-          <span>${fmtRelative(sig.generated_at)} • ${fmtRemaining(sig.expires_at)}</span>
-          <div class="signal-foot-actions">
-            <button class="manual-tp-btn" type="button" data-manual-tp="${sig.id}" ${isClosing ? "disabled" : ""} title="Manually close this signal as TP_HIT at the current market price">${isClosing ? "Closing…" : "Take Profit"}</button>
-            <button class="reasons-toggle" type="button" data-toggle-reason="${sig.id}">${isOpen ? "Hide" : "Confluences"} ▾</button>
-          </div>
-        </div>
-
-        <div class="reasons-box ${isOpen ? "open" : ""}" id="reason-${sig.id}">
-          <div style="color:var(--text);font-weight:600;">${escapeHtml(r.summary || "Automated strategy setup")}</div>
-          <div class="chip-row">
-            ${r.liquidity_sweep ? `<span class="badge badge-violet">Liquidity Sweep</span>` : ""}
-            ${r.mss_confirmed ? `<span class="badge badge-emerald">MSS Confirmed</span>` : ""}
-            ${r.fvg_15m_present ? `<span class="badge badge-blue">15m FVG${r.fvg_15m_unmitigated ? " (Valid)" : ""}${r.fvg_15m_tapped ? " • Tapped" : ""}</span>` : ""}
-            ${r.fvg_1d_present ? `<span class="badge badge-amber">Daily FVG${r.fvg_1d_unmitigated ? " (Valid)" : ""}</span>` : ""}
-            ${r.trend_4h ? `<span class="badge ${r.trend_4h === "BULLISH" ? "badge-emerald" : r.trend_4h === "BEARISH" ? "badge-rose" : "badge-neutral"}">4H ${escapeHtml(r.trend_4h)}</span>` : ""}
-            ${r.rsi_15m != null ? `<span class="badge badge-neutral">RSI ${r.rsi_15m}</span>` : ""}
-            ${r.in_discount ? `<span class="badge badge-emerald">Fib Discount</span>` : ""}
-            <span class="badge badge-neutral">Vol ${r.volume_ratio ?? "-"}x</span>
-            <span class="badge badge-neutral">Fib15m ${r.fib_15m ?? "-"}</span>
-            ${r.fib_4h != null ? `<span class="badge badge-neutral">Fib4H ${r.fib_4h}</span>` : ""}
-            <span class="badge badge-neutral">24h Vol ${fmtUsd(r.volume_24h_usd)}</span>
-            ${r.funding_rate != null && Number.isFinite(Number(r.funding_rate)) ? `<span class="badge ${Number(r.funding_rate) < 0 ? "badge-emerald" : "badge-neutral"}">Funding ${(Number(r.funding_rate) * 100).toFixed(4)}%</span>` : ""}
-            <span class="badge badge-neutral">High $${fmtPrice(sig.high_price_seen)} / Low $${fmtPrice(sig.low_price_seen)}</span>
-          </div>
-        </div>
-      </div>`;
-    })
-    .join("");
-
-  container.querySelectorAll("[data-toggle-reason]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.getAttribute("data-toggle-reason");
-      if (state.openReasons.has(id)) state.openReasons.delete(id);
-      else state.openReasons.add(id);
-      renderActiveSignals();
-    });
-  });
-
-  container.querySelectorAll("[data-manual-tp]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.getAttribute("data-manual-tp");
-      const sig = state.signals.find((s) => String(s.id) === String(id));
-      handleManualTakeProfit(sig);
-    });
-  });
-}
-
-function renderHistory() {
-  const tbody = document.getElementById("historyBody");
-  const rows = getFilteredSignals(false).sort(compareSignalsChronologicalDesc);
-  if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:34px;color:var(--text-muted);">No completed signals yet. Active signals are automatically moved here the moment they hit TP, SL, or expire.</td></tr>`;
-    return;
-  }
-
-  tbody.innerHTML = rows
-    .map((sig) => {
-      const sm = STRATEGY_META[sig.strategy] || { label: sig.strategy, cls: "badge-neutral" };
-      const stCls = sig.status === "TP_HIT" ? "badge-emerald" : sig.status === "SL_HIT" ? "badge-rose" : "badge-neutral";
-      const stLabel = sig.status === "TP_HIT" ? "TP HIT" : sig.status === "SL_HIT" ? "SL HIT" : "EXPIRED";
-      const isManualTp = sig.status === "TP_HIT" && sig.reasons?.manual_tp === true;
-      const isManualCloseAll = sig.status === "EXPIRED" && sig.reasons?.manual_close_all === true;
-      const pnl = Number(sig.pnl_pct || 0);
-      const highestProfit = calcHighestProfitPct(sig);
-      const seqLabel = sig.signal_seq != null ? `#${sig.signal_seq}` : "—";
-      return `
-      <tr>
-        <td class="mono" style="color:var(--text-muted);font-weight:700;">${seqLabel}</td>
-        <td class="mono" style="font-weight:700;">${escapeHtml(sig.symbol)}</td>
-        <td><span class="badge ${sm.cls}">${escapeHtml(sm.label)}</span></td>
-        <td><span class="badge ${stCls}">${stLabel}</span>${isManualTp ? `<span class="badge badge-blue badge-manual" title="Manually closed via Take Profit button">Manual</span>` : ""}${isManualCloseAll ? `<span class="badge badge-neutral badge-manual" title="Closed via Close All">Closed All</span>` : ""}</td>
-        <td class="mono">$${fmtPrice(sig.entry_price)}</td>
-        <td class="mono pos">$${fmtPrice(sig.take_profit_price)}</td>
-        <td class="mono neg">$${fmtPrice(sig.stop_loss_price)}</td>
-        <td class="mono">$${fmtPrice(sig.exit_price || sig.current_price)}</td>
-        <td class="mono ${pnl >= 0 ? "pos" : "neg"}" style="font-weight:700;">${fmtPct(pnl)}</td>
-        <td class="mono ${highestProfit > 0 ? "pos" : ""}" style="font-weight:700;" title="Peak price: $${fmtPrice(sig.high_price_seen)}">+${highestProfit.toFixed(2)}%</td>
-        <td>${fmtDuration(sig.generated_at, sig.closed_at)}</td>
-        <td style="color:var(--text-dim);font-size:11.5px;">${fmtDateTime(sig.closed_at)}</td>
-      </tr>`;
+          </td>
+          <td style="font-family:var(--mono);font-size:12px;">${fmtPrice(tf.ma_fast)} / ${fmtPrice(tf.ma_slow)}</td>
+          <td style="font-family:var(--mono);">${Number(tf.rsi_14 || 0).toFixed(1)}</td>
+          <td style="font-family:var(--mono);">${Number(tf.adx_14 || 0).toFixed(1)}</td>
+          <td style="font-family:var(--mono);font-size:12px;">${Number(tf.plus_di || 0).toFixed(1)} / ${Number(tf.minus_di || 0).toFixed(1)}</td>
+          <td>${pctCell(tf.roc_10)}</td>
+          <td style="font-family:var(--mono);font-size:12px;">${Number(tf.atr_pct || 0).toFixed(2)}% / ${Number(tf.rvol || 0).toFixed(2)}x</td>
+          <td><span style="font-size:11.5px;font-weight:600;">${escapeHtml(tf.structure_label)}</span></td>
+          <td>${modeBadge(tf.momentum_state === "NEUTRAL" ? "SIDEWAYS" : tf.momentum_state)}</td>
+          <td style="font-size:12px;color:var(--text-dim);">${fmtDateTime(tf.last_candle_time)}</td>
+        </tr>
+      `;
     })
     .join("");
 }
 
-function renderAnalytics() {
-  const ec = state.equityCurve;
-  const chartBox = document.getElementById("equityChart");
-  const serverPts = Array.isArray(ec?.points) ? ec.points.map(Number) : null;
-  let pts = null;
-  let cum = 0;
-  let minY = 0;
-  let maxY = 5;
+function renderTimeline() {
+  const chartEl = document.getElementById("timelineChart");
+  const body = document.getElementById("snapshotsBody");
+  const snaps = [...state.snapshots].reverse();
 
-  if (serverPts && serverPts.length >= 2) {
-    pts = [{ x: 0, y: 0 }, ...serverPts.map((y, i) => ({ x: i + 1, y }))];
-    cum = Number(ec.net || 0);
-    minY = Math.min(0, Number(ec.min || 0), ...serverPts);
-    maxY = Math.max(5, Number(ec.max || 5), ...serverPts);
-  } else {
-    const completed = state.signals
-      .filter((s) => s.status !== "ACTIVE" && s.closed_at)
-      .sort((a, b) => new Date(a.closed_at) - new Date(b.closed_at));
-    if (completed.length >= 2) {
-      pts = [{ x: 0, y: 0 }];
-      completed.forEach((c, i) => {
-        cum += Number(c.pnl_pct || 0);
-        pts.push({ x: i + 1, y: cum });
-      });
-      const ys = pts.map((p) => p.y);
-      minY = Math.min(0, ...ys);
-      maxY = Math.max(5, ...ys);
+  if (chartEl) {
+    if (snaps.length < 2) {
+      chartEl.innerHTML = `<div style="padding:28px;text-align:center;color:var(--text-muted);">Collecting snapshots… (${snaps.length} recorded so far)</div>`;
+    } else {
+      const w = 960;
+      const h = 210;
+      const pad = 28;
+      const prices = snaps.map((s) => Number(s.btc_price));
+      const minP = Math.min(...prices);
+      const maxP = Math.max(...prices);
+      const rangeP = maxP - minP || 1;
+      const pts = snaps
+        .map((s, i) => {
+          const x = pad + (i / (snaps.length - 1)) * (w - pad * 2);
+          const y = h - pad - ((Number(s.btc_price) - minP) / rangeP) * (h - pad * 2);
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(" ");
+      const dots = snaps
+        .map((s, i) => {
+          const x = pad + (i / (snaps.length - 1)) * (w - pad * 2);
+          const y = h - pad - ((Number(s.btc_price) - minP) / rangeP) * (h - pad * 2);
+          const color = s.overall_mode === "BULLISH" ? "#059669" : s.overall_mode === "BEARISH" ? "#e11d48" : "#d97706";
+          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="${color}" />`;
+        })
+        .join("");
+
+      chartEl.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;">
+          <line x1="${pad}" y1="${pad}" x2="${w - pad}" y2="${pad}" stroke="#cfd8e4" stroke-dasharray="4 4" />
+          <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="#cfd8e4" stroke-dasharray="4 4" />
+          <text x="${pad}" y="${pad - 8}" fill="#66758c" font-size="11" font-family="monospace">$${fmtPrice(maxP)}</text>
+          <text x="${pad}" y="${h - 8}" fill="#66758c" font-size="11" font-family="monospace">$${fmtPrice(minP)}</text>
+          <polyline fill="none" stroke="#0c6eb4" stroke-width="2.2" points="${pts}" />
+          ${dots}
+        </svg>
+      `;
     }
   }
 
-  if (!pts || pts.length < 3) {
-    chartBox.innerHTML = `<div class="empty" style="padding:36px;"><h3>Waiting for completed trades</h3><p>The cumulative P&L equity curve will populate automatically as signals hit TP, SL, or expire.</p></div>`;
-  } else {
-    const spanY = maxY - minY || 1;
-    const w = 680;
-    const h = 220;
-    const pad = 28;
-    const mapX = (x) => pad + (x / (pts.length - 1)) * (w - pad * 2);
-    const mapY = (y) => h - pad - ((y - minY) / spanY) * (h - pad * 2);
-    const lineD = pts.map((p, i) => `${i === 0 ? "M" : "L"}${mapX(p.x).toFixed(1)},${mapY(p.y).toFixed(1)}`).join(" ");
-    const zeroY = mapY(0).toFixed(1);
-    const finalColor = cum >= 0 ? "#10d98e" : "#f45873";
-    const areaD = `${lineD} L${mapX(pts.length - 1).toFixed(1)},${zeroY} L${mapX(0).toFixed(1)},${zeroY} Z`;
-
-    chartBox.innerHTML = `
-      <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;">
-        <line x1="${pad}" y1="${zeroY}" x2="${w - pad}" y2="${zeroY}" stroke="#b6c3d4" stroke-dasharray="4 4"/>
-        <path d="${areaD}" fill="${cum >= 0 ? "rgba(16,217,142,0.14)" : "rgba(244,88,115,0.14)"}"/>
-        <path d="${lineD}" fill="none" stroke="${finalColor}" stroke-width="2.5" stroke-linejoin="round"/>
-        <text x="${pad}" y="18" fill="#46556b" font-size="11" font-family="monospace">Max: ${fmtPct(maxY)}</text>
-        <text x="${w - pad}" y="18" fill="${finalColor}" font-size="12" font-weight="700" text-anchor="end" font-family="monospace">Net: ${fmtPct(cum)}</text>
-      </svg>`;
-  }
-
-  const byStrat = state.stats?.by_strategy || [];
-  const stratBox = document.getElementById("strategyBreakdown");
-  if (byStrat.length === 0) {
-    stratBox.innerHTML = `<p style="color:var(--text-muted);font-size:12px;">No completed strategy results yet. Once active trades close, win rate and total P&L per strategy will appear here.</p>`;
-  } else {
-    stratBox.innerHTML = byStrat
-      .map((st) => {
-        const meta = STRATEGY_META[st.strategy] || { label: st.strategy, cls: "badge-neutral" };
-        const denom = Number(st.wins) + Number(st.losses);
-        const wr = denom > 0 ? (Number(st.wins) * 100) / denom : 0;
-        const pnl = Number(st.total_pnl_pct || 0);
-        return `
-        <div class="strat-bar-row">
-          <div class="strat-bar-head">
-            <span><span class="badge ${meta.cls}">${escapeHtml(meta.label)}</span> <small style="color:var(--text-muted);">${st.wins}W / ${st.losses}L / ${st.expired}E</small></span>
-            <span class="mono ${pnl >= 0 ? "pos" : "neg"}" style="font-weight:700;">${wr.toFixed(0)}% • ${fmtPct(pnl)}</span>
-          </div>
-          <div class="bar-bg"><div class="bar-fill" style="width:${wr.toFixed(1)}%;background:${wr >= 50 ? "var(--emerald)" : "var(--rose)"};"></div></div>
-        </div>`;
-      })
-      .join("");
+  if (body) {
+    body.innerHTML = state.snapshots.length
+      ? state.snapshots
+          .map(
+            (s) => `
+        <tr>
+          <td style="font-size:12px;">${fmtDateTime(s.created_at)}</td>
+          <td style="font-family:var(--mono);font-weight:600;">$${fmtPrice(s.btc_price)}</td>
+          <td>${modeBadge(s.overall_mode)}</td>
+          <td style="font-family:var(--mono);">${Number(s.overall_score || 0).toFixed(1)}</td>
+          <td style="font-family:var(--mono);">${Number(s.strength_score || 0).toFixed(1)}</td>
+          <td style="font-size:12px;">${escapeHtml(s.short_term_trend)} / ${escapeHtml(s.medium_term_trend)} / ${escapeHtml(s.long_term_trend)}</td>
+          <td style="font-size:12px;">${escapeHtml(s.early_shift || "NONE")}</td>
+          <td style="font-family:var(--mono);">${Number(s.reversal_risk || 0).toFixed(0)}%</td>
+          <td style="font-size:12px;">${escapeHtml(s.session_name)}${s.is_weekend ? " (Wknd)" : ""}</td>
+        </tr>`
+          )
+          .join("")
+      : `<tr><td colspan="9" style="text-align:center;color:var(--text-muted);padding:24px;">No snapshots yet.</td></tr>`;
   }
 }
 
-function renderScreener() {
-  const tbody = document.getElementById("screenerBody");
-  const q = state.search.trim().toUpperCase();
-  const rows = state.screener.filter((c) => !q || c.symbol.includes(q));
-  if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:28px;color:var(--text-muted);">No matching pairs in screener cache.</td></tr>`;
+function renderEvents() {
+  const body = document.getElementById("eventsBody");
+  if (!body) return;
+  if (!state.events.length) {
+    body.innerHTML = `<tr><td colspan="11" style="text-align:center;color:var(--text-muted);padding:28px;">No confirmed regime transitions recorded yet. Hysteresis &amp; 2-bar confirmation prevent noisy flips.</td></tr>`;
     return;
   }
-  tbody.innerHTML = rows
-    .map((c) => {
-      const chg = Number(c.price_change_pct || 0);
-      const fr = c.funding_rate != null ? Number(c.funding_rate) * 100 : null;
-      const scanned = c.last_scanned_at ? fmtRelative(c.last_scanned_at) : "Queued";
-      return `
+
+  body.innerHTML = state.events
+    .map(
+      (e) => `
       <tr>
-        <td class="mono" style="font-weight:700;">${escapeHtml(c.symbol)}</td>
-        <td class="mono">$${fmtPrice(c.last_price)}</td>
-        <td class="mono ${chg >= 0 ? "pos" : "neg"}">${fmtPct(chg)}</td>
-        <td class="mono warn">${Number(c.volatility_pct || 0).toFixed(2)}%</td>
-        <td class="mono">${fmtUsd(c.quote_volume_usd)}</td>
-        <td class="mono ${fr != null && fr < 0 ? "pos" : ""}">${fr != null ? `${fr.toFixed(4)}%` : "—"}</td>
-        <td class="mono" style="color:${c.last_scanned_at ? "var(--emerald)" : "var(--text-muted)"};font-size:11.5px;">${scanned}</td>
-      </tr>`;
-    })
+        <td style="font-size:12px;">${fmtDateTime(e.created_at)}</td>
+        <td>${modeBadge(e.previous_mode)} → ${modeBadge(e.new_mode)}</td>
+        <td style="font-family:var(--mono);font-weight:600;">$${fmtPrice(e.btc_price)}</td>
+        <td style="font-family:var(--mono);">${Number(e.overall_score || 0).toFixed(1)} / ${Number(e.strength_score || 0).toFixed(0)}</td>
+        <td>${pctCell(e.pre_1h_pct)}</td>
+        <td>${pctCell(e.post_15m_pct)}</td>
+        <td>${pctCell(e.post_30m_pct)}</td>
+        <td>${pctCell(e.post_1h_pct)}</td>
+        <td>${pctCell(e.post_4h_pct)}</td>
+        <td>${pctCell(e.post_24h_pct)}</td>
+        <td style="font-size:11.5px;color:var(--text-dim);">${escapeHtml(e.trigger_summary || "")}</td>
+      </tr>`
+    )
     .join("");
 }
 
-function renderLogs() {
-  const tbody = document.getElementById("logsBody");
-  if (state.logs.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--text-muted);">No scan logs recorded yet.</td></tr>`;
-    return;
+function renderHealth() {
+  const cfgBox = document.getElementById("configBox");
+  if (cfgBox && state.config) {
+    const c = state.config;
+    const rows = [
+      ["Model Version", c.model_version],
+      ["ADX Trend Gate (4h/1d)", `>= ${c.adx_trend_threshold}`],
+      ["RSI Band (4h/1d)", `${c.rsi_bear_threshold} / ${c.rsi_bull_threshold}`],
+      ["RSI Band (5m/15m/1h)", `${c.short_rsi_bear} / ${c.short_rsi_bull}`],
+      ["Hysteresis Enter / Exit", `±${c.composite_enter_score} / ±${c.composite_exit_score}`],
+      ["Closed-Bar Confirmation (4h/1d)", `${c.confirm_bars_medium_long} bars`],
+      ["Overall Mode Confirmation", `${c.confirm_bars_overall} ticks`],
+      ["Min Hold Cooldown", `${c.min_hold_minutes} min`],
+      ["Stale Data Guard", `${c.max_stale_minutes} min`],
+      ["Primary / Fallback", `${c.primary_source} / ${c.fallback_source}`],
+    ];
+    cfgBox.innerHTML = `<div class="btc-cfg-grid">${rows
+      .map(
+        ([k, v]) =>
+          `<div class="btc-cfg-row"><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`
+      )
+      .join("")}</div>`;
   }
-  tbody.innerHTML = state.logs
-    .map((l) => `
-      <tr>
-        <td class="mono" style="font-size:11.5px;">${fmtDateTime(l.created_at)}</td>
-        <td><span class="badge ${l.mode === "full_scan" ? "badge-blue" : "badge-neutral"}">${escapeHtml(l.mode)}</span></td>
-        <td><span class="badge ${l.status === "OK" ? "badge-emerald" : "badge-rose"}">${escapeHtml(l.status)}</span></td>
-        <td class="mono">${l.coins_scanned}</td>
-        <td class="mono pos">+${l.signals_generated}</td>
-        <td class="mono">${l.signals_updated}</td>
-        <td class="mono">${l.tp_hit_count} / ${l.sl_hit_count} / ${l.expired_count}</td>
-        <td class="mono" style="color:var(--text-dim);">${l.duration_ms}ms</td>
-      </tr>`)
-    .join("");
+
+  const logsBody = document.getElementById("logsBody");
+  if (logsBody) {
+    logsBody.innerHTML = state.logs.length
+      ? state.logs
+          .map((l) => {
+            const cls = l.status === "OK" ? "badge-emerald" : l.status === "FALLBACK" ? "badge-amber" : "badge-rose";
+            return `
+              <tr>
+                <td style="font-size:11.5px;">${fmtDateTime(l.created_at)}</td>
+                <td style="font-family:var(--mono);font-size:11.5px;">${escapeHtml(l.job_name)}</td>
+                <td>${escapeHtml(l.source)}</td>
+                <td><span class="badge ${cls}">${escapeHtml(l.status)}</span></td>
+                <td style="font-family:var(--mono);">${l.records_processed ?? 0}</td>
+                <td style="font-size:11.5px;color:var(--text-dim);">${escapeHtml(l.error_message || "—")}</td>
+              </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:20px;">No monitor logs yet.</td></tr>`;
+  }
 }
 
 function render() {
   renderTelemetry();
-  renderKPIs();
-
-  document.querySelectorAll(".tab-btn").forEach((b) => {
-    b.classList.toggle("active", b.getAttribute("data-tab") === state.tab);
-  });
-  ["active", "history", "analytics", "screener", "logs"].forEach((t) => {
-    document.getElementById(`panel-${t}`).classList.toggle("hidden", state.tab !== t);
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === state.tab));
+  ["matrix", "timeline", "events", "health"].forEach((t) => {
+    const p = document.getElementById(`panel-${t}`);
+    if (p) p.classList.toggle("hidden", t !== state.tab);
   });
 
-  if (state.tab === "active") renderActiveSignals();
-  else if (state.tab === "history") renderHistory();
-  else if (state.tab === "analytics") renderAnalytics();
-  else if (state.tab === "screener") renderScreener();
-  else if (state.tab === "logs") renderLogs();
+  if (state.tab === "matrix") renderMatrix();
+  else if (state.tab === "timeline") renderTimeline();
+  else if (state.tab === "events") renderEvents();
+  else if (state.tab === "health") renderHealth();
 }
 
-function exportCsv() {
-  const rows = state.signals;
-  const cols = [
-    "signal_seq", "symbol", "strategy", "timeframe", "status", "score", "tier",
-    "entry_price", "take_profit_price", "stop_loss_price", "current_price",
-    "high_price_seen", "highest_profit_pct",
-    "exit_price", "pnl_pct", "rr_ratio", "generated_at", "closed_at", "expires_at"
-  ];
-  const csv = [
-    cols.join(","),
-    ...rows.map((r) => {
-      const row = { ...r, highest_profit_pct: calcHighestProfitPct(r).toFixed(2) };
-      return cols.map((c) => JSON.stringify(row[c] ?? "")).join(",");
-    })
-  ].join("\n");
-  const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
+function exportEventsCsv() {
+  const headers = ["created_at", "previous_mode", "new_mode", "btc_price", "overall_score", "strength_score", "pre_1h_pct", "post_15m_pct", "post_30m_pct", "post_1h_pct", "post_4h_pct", "post_24h_pct", "trigger_summary"];
+  const lines = [headers.join(",")];
+  for (const e of state.events) {
+    lines.push(headers.map((h) => JSON.stringify(e[h] ?? "")).join(","));
+  }
+  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const a = document.createElement("a");
-  a.href = url;
-  a.download = `crypto-signals-${new Date().toISOString().slice(0, 10)}.csv`;
+  a.href = URL.createObjectURL(blob);
+  a.download = `btc_regime_events_${new Date().toISOString().slice(0, 10)}.csv`;
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-// Event bindings
 document.querySelectorAll(".tab-btn").forEach((btn) => {
   btn.addEventListener("click", () => {
-    state.tab = btn.getAttribute("data-tab");
+    state.tab = btn.dataset.tab;
     render();
   });
 });
 
-document.getElementById("strategyFilter").addEventListener("change", (e) => {
-  state.strategyFilter = e.target.value;
-  if (state.tab !== "active" && state.tab !== "history") {
-    state.tab = "active";
-  }
-  render();
-});
-
-document.getElementById("outcomeFilter").addEventListener("change", (e) => {
-  state.outcomeFilter = e.target.value;
-  if (state.outcomeFilter !== "ALL" && state.tab !== "history") {
-    state.tab = "history";
-  }
-  render();
-});
-
-document.getElementById("simSizeInput").addEventListener("input", (e) => {
-  const v = parseFloat(e.target.value);
-  state.simSizeUsd = Number.isFinite(v) && v > 0 ? v : 100;
-  render();
-});
-
-const refreshBtn = document.getElementById("refreshBtn");
-const refreshLabel = refreshBtn.querySelector(".refresh-label");
-let refreshUiTimer = null;
-
-refreshBtn.addEventListener("click", async () => {
-  if (state.loading) return;
-  refreshBtn.classList.add("is-refreshing");
-  if (refreshLabel) refreshLabel.textContent = "Refreshing…";
-  clearTimeout(refreshUiTimer);
-  const started = Date.now();
-  await fetchAllData();
-  const waitMs = Math.max(0, 650 - (Date.now() - started));
-  refreshUiTimer = setTimeout(() => {
-    refreshBtn.classList.remove("is-refreshing");
-    if (refreshLabel) refreshLabel.textContent = "Refresh";
-  }, waitMs);
-});
-document.getElementById("exportCsvBtn").addEventListener("click", exportCsv);
-const closeAllBtn = document.getElementById("closeAllBtn");
-if (closeAllBtn) {
-  closeAllBtn.addEventListener("click", handleCloseAllActive);
-}
-const notifyBtn = document.getElementById("notifyBtn");
-if (notifyBtn) {
-  notifyBtn.addEventListener("click", () => requestNotificationPermission(true));
-}
-updateNotifyButton();
-if ("Notification" in window && Notification.permission === "default") {
-  requestNotificationPermission(false);
-}
+document.getElementById("refreshBtn")?.addEventListener("click", () => fetchAllData());
+document.getElementById("exportCsvBtn")?.addEventListener("click", exportEventsCsv);
 
 const guideModal = document.getElementById("guideModal");
-document.getElementById("openGuideBtn").addEventListener("click", () => guideModal.classList.add("open"));
-document.getElementById("closeGuideBtn").addEventListener("click", () => guideModal.classList.remove("open"));
-guideModal.addEventListener("click", (e) => {
-  if (e.target === guideModal) guideModal.classList.remove("open");
+document.getElementById("openGuideBtn")?.addEventListener("click", () => guideModal?.classList.remove("hidden"));
+document.getElementById("closeGuideBtn")?.addEventListener("click", () => guideModal?.classList.add("hidden"));
+guideModal?.addEventListener("click", (e) => {
+  if (e.target === guideModal) guideModal.classList.add("hidden");
 });
 
-// Auto-refresh ticker every 1s countdown, fetch every 15s
+fetchAllData();
 setInterval(() => {
-  state.countdown -= 1;
-  if (state.countdown <= 0) {
-    state.countdown = REFRESH_INTERVAL_SEC;
+  if (state.countdown <= 1) {
     fetchAllData();
   } else {
-    renderTelemetry();
+    state.countdown -= 1;
+    const hbEl = document.getElementById("heartbeatText");
+    if (hbEl && state.trendState) {
+      hbEl.textContent = `Updated ${fmtRelative(state.trendState.updated_at)} • ${String(state.trendState.exchange_source || "binance").toUpperCase()} • Next refresh in ${state.countdown}s`;
+    }
   }
 }, 1000);
-
-// Initial load
-fetchAllData();
