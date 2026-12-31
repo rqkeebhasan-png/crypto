@@ -1470,3 +1470,40 @@ tbody tr:hover {
     display: none;
   }
 }
+
+.seq-badge {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #0b4f8a;
+  background: rgba(12, 110, 180, 0.12);
+  border: 1px solid rgba(12, 110, 180, 0.25);
+  vertical-align: middle;
+}
+
+.btn-close-all {
+  background: rgba(225, 29, 72, 0.08);
+  color: #be123c;
+  border: 1px solid rgba(225, 29, 72, 0.28);
+  border-radius: 10px;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-close-all:hover:not(:disabled) {
+  background: rgba(225, 29, 72, 0.16);
+  border-color: rgba(225, 29, 72, 0.45);
+}
+
+.btn-close-all:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

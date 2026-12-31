@@ -37,6 +37,7 @@ const state = {
   error: null,
   openReasons: new Set(),
   closingIds: new Set(),
+  closingAll: false,
 };
 
 function fmtPrice(val) {
@@ -176,6 +177,41 @@ async function handleManualTakeProfit(sig) {
   }
 }
 
+async function handleCloseAllActive() {
+  const activeCount = Number(state.stats?.active_count || state.signals.filter((s) => s.status === "ACTIVE").length || 0);
+  if (state.closingAll || activeCount === 0) return;
+
+  const confirmed = window.confirm(
+    `Close all ${activeCount} currently active signal${activeCount === 1 ? "" : "s"} as EXPIRED at their current market prices?`
+  );
+  if (!confirmed) return;
+
+  state.closingAll = true;
+  updateCloseAllButton();
+
+  try {
+    const result = await sbRpc("close_all_active_signals", { p_reset_seq: false });
+    if (!result || result.ok !== true) {
+      throw new Error(result?.error || "Could not close active signals");
+    }
+    showToast(`Closed ${result.closed_count ?? activeCount} active signal(s) as EXPIRED.`);
+    await fetchAllData();
+  } catch (err) {
+    showToast(`Close All failed: ${err.message || err}`, true);
+  } finally {
+    state.closingAll = false;
+    updateCloseAllButton();
+  }
+}
+
+function updateCloseAllButton() {
+  const btn = document.getElementById("closeAllBtn");
+  if (!btn) return;
+  const activeCount = state.signals.filter((s) => s.status === "ACTIVE").length;
+  btn.disabled = state.closingAll || activeCount === 0;
+  btn.textContent = state.closingAll ? "Closing…" : activeCount > 0 ? `Close All (${activeCount})` : "Close All";
+}
+
 async function fetchAllData() {
   if (state.loading) return;
   state.loading = true;
@@ -304,6 +340,7 @@ function renderKPIs() {
   document.getElementById("tabActiveCount").textContent = activeCount;
   document.getElementById("tabHistoryCount").textContent = completed;
   document.getElementById("tabScreenerCount").textContent = state.screener.length;
+  updateCloseAllButton();
 }
 
 function calcHighestProfitPct(sig) {
@@ -452,15 +489,18 @@ function getFilteredSignals(isActive) {
   });
 }
 
+function compareSignalsChronologicalDesc(a, b) {
+  const seqA = a.signal_seq != null ? Number(a.signal_seq) : null;
+  const seqB = b.signal_seq != null ? Number(b.signal_seq) : null;
+  if (seqA !== null && seqB !== null && seqA !== seqB) return seqB - seqA;
+  if (seqA !== null && seqB === null) return -1;
+  if (seqA === null && seqB !== null) return 1;
+  return new Date(b.generated_at || 0).getTime() - new Date(a.generated_at || 0).getTime();
+}
+
 function renderActiveSignals() {
   const container = document.getElementById("activeGrid");
-  const rows = getFilteredSignals(true).sort((a, b) => {
-    const scoreDiff = Number(b.score || 0) - Number(a.score || 0);
-    if (scoreDiff !== 0) return scoreDiff;
-    const pnlDiff = Number(b.pnl_pct || 0) - Number(a.pnl_pct || 0);
-    if (pnlDiff !== 0) return pnlDiff;
-    return new Date(b.generated_at || 0).getTime() - new Date(a.generated_at || 0).getTime();
-  });
+  const rows = getFilteredSignals(true).sort(compareSignalsChronologicalDesc);
 
   if (rows.length === 0) {
     container.innerHTML = `
@@ -494,7 +534,7 @@ function renderActiveSignals() {
           <div class="coin-title">
             <div class="coin-avatar">${escapeHtml((sig.base_asset || sig.symbol || "?").slice(0, 4))}</div>
             <div>
-              <div class="coin-name">${escapeHtml(sig.symbol)}</div>
+              <div class="coin-name">${sig.signal_seq != null ? `<span class="seq-badge" title="Signal #${sig.signal_seq}">#${sig.signal_seq}</span>` : ""}${escapeHtml(sig.symbol)}</div>
               <div class="coin-meta">
                 <span class="badge ${sm.cls}">${escapeHtml(sm.label)}</span>
                 <span class="badge ${sig.tier === "PRO" ? "badge-emerald" : "badge-neutral"}">${escapeHtml(sig.tier)} ${sig.score}</span>
@@ -602,9 +642,9 @@ function renderActiveSignals() {
 
 function renderHistory() {
   const tbody = document.getElementById("historyBody");
-  const rows = getFilteredSignals(false);
+  const rows = getFilteredSignals(false).sort(compareSignalsChronologicalDesc);
   if (rows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;padding:34px;color:var(--text-muted);">No completed signals yet. Active signals are automatically moved here the moment they hit TP, SL, or expire.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="12" style="text-align:center;padding:34px;color:var(--text-muted);">No completed signals yet. Active signals are automatically moved here the moment they hit TP, SL, or expire.</td></tr>`;
     return;
   }
 
@@ -614,13 +654,16 @@ function renderHistory() {
       const stCls = sig.status === "TP_HIT" ? "badge-emerald" : sig.status === "SL_HIT" ? "badge-rose" : "badge-neutral";
       const stLabel = sig.status === "TP_HIT" ? "TP HIT" : sig.status === "SL_HIT" ? "SL HIT" : "EXPIRED";
       const isManualTp = sig.status === "TP_HIT" && sig.reasons?.manual_tp === true;
+      const isManualCloseAll = sig.status === "EXPIRED" && sig.reasons?.manual_close_all === true;
       const pnl = Number(sig.pnl_pct || 0);
       const highestProfit = calcHighestProfitPct(sig);
+      const seqLabel = sig.signal_seq != null ? `#${sig.signal_seq}` : "—";
       return `
       <tr>
+        <td class="mono" style="color:var(--text-muted);font-weight:700;">${seqLabel}</td>
         <td class="mono" style="font-weight:700;">${escapeHtml(sig.symbol)}</td>
         <td><span class="badge ${sm.cls}">${escapeHtml(sm.label)}</span></td>
-        <td><span class="badge ${stCls}">${stLabel}</span>${isManualTp ? `<span class="badge badge-blue badge-manual" title="Manually closed via Take Profit button">Manual</span>` : ""}</td>
+        <td><span class="badge ${stCls}">${stLabel}</span>${isManualTp ? `<span class="badge badge-blue badge-manual" title="Manually closed via Take Profit button">Manual</span>` : ""}${isManualCloseAll ? `<span class="badge badge-neutral badge-manual" title="Closed via Close All">Closed All</span>` : ""}</td>
         <td class="mono">$${fmtPrice(sig.entry_price)}</td>
         <td class="mono pos">$${fmtPrice(sig.take_profit_price)}</td>
         <td class="mono neg">$${fmtPrice(sig.stop_loss_price)}</td>
@@ -781,7 +824,7 @@ function render() {
 function exportCsv() {
   const rows = state.signals;
   const cols = [
-    "symbol", "strategy", "timeframe", "status", "score", "tier",
+    "signal_seq", "symbol", "strategy", "timeframe", "status", "score", "tier",
     "entry_price", "take_profit_price", "stop_loss_price", "current_price",
     "high_price_seen", "highest_profit_pct",
     "exit_price", "pnl_pct", "rr_ratio", "generated_at", "closed_at", "expires_at"
@@ -850,6 +893,10 @@ refreshBtn.addEventListener("click", async () => {
   }, waitMs);
 });
 document.getElementById("exportCsvBtn").addEventListener("click", exportCsv);
+const closeAllBtn = document.getElementById("closeAllBtn");
+if (closeAllBtn) {
+  closeAllBtn.addEventListener("click", handleCloseAllActive);
+}
 const notifyBtn = document.getElementById("notifyBtn");
 if (notifyBtn) {
   notifyBtn.addEventListener("click", () => requestNotificationPermission(true));
