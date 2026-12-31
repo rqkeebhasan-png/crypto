@@ -344,7 +344,7 @@ async function fetchKlines(
 ): Promise<Candle[]> {
   if (source === "binance") {
     const raw = (await fetchJson(
-      `${BINANCE_DATA_BASE}/api/v3/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`,
+      `${BINANCE_DATA_BASE}/api/v3/klines?symbol=${encodeURIComponent(symbol)}&interval=${encodeURIComponent(interval)}&limit=${encodeURIComponent(String(limit))}`,
       8000,
     )) as Array<Array<string | number>>;
     return raw.map((c) => ({
@@ -361,7 +361,7 @@ async function fetchKlines(
   const instId = `${base}-USDT`;
   const bar = OKX_BAR_MAP[interval] || "1H";
   const raw = (await fetchJson(
-    `${OKX_BASE}/api/v5/market/candles?instId=${instId}&bar=${bar}&limit=${limit}`,
+    `${OKX_BASE}/api/v5/market/candles?instId=${encodeURIComponent(instId)}&bar=${encodeURIComponent(bar)}&limit=${encodeURIComponent(String(limit))}`,
     8000,
   )) as { data?: Array<Array<string>> };
   return (raw.data || [])
@@ -997,6 +997,33 @@ Deno.serve(async (req: Request) => {
     return new Response("ok", { headers: CORS_HEADERS });
   }
 
+  // Legacy signal scanner is retired. Refuse unauthenticated invocations by default.
+  const scannerEnabled = Deno.env.get("SCANNER_ENABLED") === "true";
+  if (!scannerEnabled) {
+    return new Response(
+      JSON.stringify({ ok: false, error: "Signal scanner is retired and disabled." }),
+      { status: 410, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  const expectedSecret = Deno.env.get("SCANNER_SECRET") || "";
+  const providedSecret = req.headers.get("x-scanner-secret") || "";
+  if (!expectedSecret || providedSecret.length !== expectedSecret.length) {
+    return new Response(
+      JSON.stringify({ ok: false, error: "Unauthorized" }),
+      { status: 401, headers: { "Content-Type": "application/json" } },
+    );
+  }
+  let mismatch = 0;
+  for (let i = 0; i < expectedSecret.length; i++) {
+    mismatch |= providedSecret.charCodeAt(i) ^ expectedSecret.charCodeAt(i);
+  }
+  if (mismatch !== 0) {
+    return new Response(
+      JSON.stringify({ ok: false, error: "Unauthorized" }),
+      { status: 401, headers: { "Content-Type": "application/json" } },
+    );
+  }
+
   const startedAt = Date.now();
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -1268,7 +1295,7 @@ Deno.serve(async (req: Request) => {
     });
 
     return new Response(
-      JSON.stringify({ ok: false, error: message, duration_ms: durationMs }),
+      JSON.stringify({ ok: false, error: "Internal scanner error", duration_ms: durationMs }),
       {
         status: 500,
         headers: { ...CORS_HEADERS, "Content-Type": "application/json" },

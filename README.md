@@ -1,14 +1,19 @@
-# Automated 24/7 Crypto Signal Terminal
+# BTC Radar — Defensive Risk & Trend Insight Dashboard
 
-Live dashboard powered by a 24/7 cloud scanner running directly inside **Supabase Postgres 17** (`pg_cron` + `pg_net`) pulling real-time Binance Spot & Futures public market data.
+Read-only automated BTC trend, defensive risk scoring, and parallel model-vs-market evaluation dashboard running directly inside **Supabase Postgres 17** (`pg_cron` + `pg_net`) using public Binance Spot & Futures market data.
 
-## Live Website
+> **No trading signals or BUY/SELL recommendations are generated.** All legacy signal-generation cron jobs have been disabled and the legacy `crypto-scanner` Edge Function is retired (`410 Gone`).
+
+## Live Dashboard
 - GitHub Pages: https://rqkeebhasan-png.github.io/crypto/
 
 ## Architecture
-- **Every 1 minute (`pg_cron`):** Refreshes all 700+ Binance Spot USDT pairs, runs wick-accurate `1m` candle TP/SL checks on every active signal, and rotates deep `15m / 1h / 4h / 1d` analysis across 18 least-recently-scanned eligible coins (full eligible pool covered every ~3–4 minutes).
-- **Every 5 minutes (`pg_cron`):** Updates futures funding rates and BTC multi-timeframe trend (`1M, 1w, 1d, 4h, 1h, 15m` → `ATTACKING` / `SIDEWAYS` / `DEFENSIVE`).
-- **Strategies (Spot LONG only):** CRT Scalp, Session-Based Unmitigated FVG + Fib Discount, Daily Swing Fib + FVG, and Pump Intelligence with `RSI-14` overbought guard, `4H` trend confluence, 24h SL cooldown, and 3-min stale-price protection.
-- **Dashboard (`./dashboard`):** Static HTML/CSS/JS reading read-only public views from Supabase via RLS (auto-refreshes every 15s, no build step needed).
-
-> Disclaimer: Signals are generated strictly for automated analysis and tracking—not financial advice.
+- **Every 1 minute (`pg_cron`):** Polls Binance `BTCUSDT` 24h ticker, `5m` and `15m` candles (`btc-poll-live-and-short`), computes true **Wilder `RMA-14`** indicators (RSI, ATR, `+DI`, `-DI`, ADX), updates `btc_trend_state`, and scores `defensive_prob_pct` (`0–100`) using versioned `btc_backtest_stats` (`v2.0-wilder`).
+- **Every 5 minutes (`pg_cron`):** Polls `1h` and `4h` candles + Binance Futures funding rate (`btc-poll-medium`), writes `btc_trend_snapshots`.
+- **Every 15 minutes (`pg_cron`):**
+  - Polls `1d` candles (`btc-poll-daily`).
+  - Evaluates closed `5m`-aligned regime shift outcomes (`btc-evaluate-outcomes`).
+  - Records immutable **Model Prediction** + **Observed Market** snapshots (`btc-record-parallel-snapshot` at `:02/:17/:32/:47`).
+  - Evaluates due **12-hour outcomes** strictly after horizon expiry (`btc-evaluate-prediction-outcomes` at `:03/:18/:33/:48`).
+- **Retention Cleanup (`pg_cron`):** Prunes `btc_http_requests` hourly and rotates `btc_monitor_logs`, `cron.job_run_details`, `btc_trend_snapshots`, and old intraday `btc_candles` daily at `03:03 UTC`.
+- **Frontend (`./dashboard`):** Static HTML/CSS/JS reading read-only public tables & `security_invoker` views from Supabase using an `sb_publishable_` key (auto-refreshes every 15s, no build step).

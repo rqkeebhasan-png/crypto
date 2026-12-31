@@ -1,8 +1,11 @@
-name: Deploy Crypto Signal Dashboard to GitHub Pages
+name: Deploy BTC Radar Dashboard to GitHub Pages
 
 on:
   push:
     branches: ["main"]
+    paths:
+      - "dashboard/**"
+      - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:

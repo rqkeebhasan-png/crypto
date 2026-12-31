@@ -1,17 +1,20 @@
-// BTC Radar — Pure Defensive Probability & Trend Insight Dashboard
-// Reads live BTC telemetry directly from Supabase Postgres (no trading signals).
+// BTC Radar — Pure Defensive Risk & Parallel Trend Insight Dashboard
+// Reads live BTC telemetry directly from Supabase Postgres (read-only, no trading signals).
 
 const SUPABASE_URL = "https://fexmblxilqthhpoewaej.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_DRKj7sROCk9fXsgULRlhDw_FvvReMob";
 const REFRESH_INTERVAL_SEC = 15;
+const REQUEST_TIMEOUT_MS = 10000;
+const STALE_CLIENT_MS = 5 * 60 * 1000;
 
+// Send sb_publishable_ key ONLY in apikey header (not as Bearer JWT) and omit Content-Type on GET
 const HEADERS = {
   apikey: SUPABASE_PUBLISHABLE_KEY,
-  Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY}`,
-  "Content-Type": "application/json",
 };
 
 const TF_ORDER = ["5m", "15m", "1h", "4h", "1d"];
+const VALID_RISKS = new Set(["LOW", "MODERATE", "ELEVATED", "HIGH"]);
+const VALID_COMP_STATES = new Set(["ALIGNED", "DIVERGING", "EARLY_WARNING", "LAGGING"]);
 
 const state = {
   trend: null,
@@ -22,50 +25,81 @@ const state = {
   accuracy: null,
   loading: false,
   error: null,
+  lastFetchedMs: null,
   countdown: REFRESH_INTERVAL_SEC,
 };
 
-function fmtPrice(val) {
+let refreshTimer = null;
+
+function toFiniteNum(val) {
+  if (val === null || val === undefined || typeof val === "boolean" || typeof val === "object") {
+    return null;
+  }
+  if (typeof val === "string" && val.trim() === "") return null;
   const n = Number(val);
-  if (!Number.isFinite(n)) return "—";
+  return Number.isFinite(n) ? n : null;
+}
+
+function fmtPrice(val) {
+  const n = toFiniteNum(val);
+  if (n === null) return "—";
   return "$" + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 function fmtPct(val, decimals = 2) {
-  const n = Number(val);
-  if (!Number.isFinite(n)) return "—";
-  const prefix = n > 0 ? "+" : "";
-  return `${prefix}${n.toFixed(decimals)}%`;
+  const n = toFiniteNum(val);
+  if (n === null) return "—";
+  const rounded = Object.is(Number(n.toFixed(decimals)), -0) ? 0 : Number(n.toFixed(decimals));
+  const prefix = rounded > 0 ? "+" : "";
+  return `${prefix}${rounded.toFixed(decimals)}%`;
 }
 
-function fmtNum(val, decimals = 1) {
-  const n = Number(val);
-  if (!Number.isFinite(n)) return "—";
-  return n.toFixed(decimals);
+function fmtNum(val, decimals = 1, suffix = "") {
+  const n = toFiniteNum(val);
+  if (n === null) return "—";
+  return `${n.toFixed(decimals)}${suffix}`;
+}
+
+function fmtInt(val, fallback = "—") {
+  const n = toFiniteNum(val);
+  if (n === null) return fallback;
+  return String(Math.round(n));
 }
 
 function fmtTimeBDT(iso) {
   if (!iso) return "—";
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return "—";
   return (
-    new Date(iso).toLocaleString("en-GB", {
+    new Date(ms).toLocaleString("en-GB", {
       timeZone: "Asia/Dhaka",
       month: "short",
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
       hour12: true,
+      hourCycle: "h12",
     }) + " BDT"
   );
 }
 
-function fmtRelative(iso) {
-  if (!iso) return "—";
-  const s = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+function fmtRelativeFromMs(ms) {
+  if (!Number.isFinite(ms)) return "—";
+  const diffSec = Math.floor((Date.now() - ms) / 1000);
+  if (diffSec < -5) return `in ${Math.abs(diffSec)}s`;
+  const s = Math.max(0, diffSec);
   if (s < 60) return `${s}s ago`;
   const m = Math.floor(s / 60);
   if (m < 60) return `${m}m ago`;
   const h = Math.floor(m / 60);
-  return `${h}h ${m % 60}m ago`;
+  if (h < 24) return `${h}h ${m % 60}m ago`;
+  return `${Math.floor(h / 24)}d ${h % 24}h ago`;
+}
+
+function fmtRelative(iso) {
+  if (!iso) return "—";
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? fmtRelativeFromMs(ms) : "—";
 }
 
 function escapeHtml(s) {
@@ -73,64 +107,8 @@ function escapeHtml(s) {
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-}
-
-function trendBadge(label) {
-  const t = String(label || "SIDEWAYS").toUpperCase();
-  if (t === "BULLISH") return `<span class="badge badge-bull">BULLISH</span>`;
-  if (t === "BEARISH") return `<span class="badge badge-bear">BEARISH</span>`;
-  return `<span class="badge badge-side">${escapeHtml(t)}</span>`;
-}
-
-function horizonPill(prefix, label) {
-  const t = String(label || "SIDEWAYS").toUpperCase();
-  const cls = t === "BULLISH" ? "bull" : t === "BEARISH" ? "bear" : "side";
-  return `<span class="h-pill ${cls}">${prefix}: ${escapeHtml(t)}</span>`;
-}
-
-function pctSpan(val) {
-  if (val === null || val === undefined || val === "") return `<span class="muted">—</span>`;
-  const n = Number(val);
-  if (!Number.isFinite(n)) return `<span class="muted">—</span>`;
-  const cls = n > 0 ? "pos" : n < 0 ? "neg" : "";
-  return `<span class="${cls}">${fmtPct(n, 2)}</span>`;
-}
-
-async function sbGet(path) {
-  const res = await fetch(`${SUPABASE_URL}${path}`, { headers: HEADERS });
-  if (!res.ok) throw new Error(`Supabase HTTP ${res.status}`);
-  return res.json();
-}
-
-async function fetchAllData() {
-  if (state.loading) return;
-  state.loading = true;
-  state.error = null;
-  try {
-    const [trendRows, tfRows, eventRows, snapRows, parallelRows, accRows] = await Promise.all([
-      sbGet("/rest/v1/btc_trend_state?select=*&id=eq.1"),
-      sbGet("/rest/v1/btc_timeframe_state?select=*"),
-      sbGet("/rest/v1/btc_regime_events?select=*&order=created_at.desc&limit=20"),
-      sbGet("/rest/v1/btc_trend_snapshots?select=*&order=created_at.desc&limit=24"),
-      sbGet("/rest/v1/v_btc_parallel_latest?select=*&order=snapshot_ts.desc&limit=20"),
-      sbGet("/rest/v1/v_btc_model_accuracy?select=*"),
-    ]);
-    state.trend = trendRows?.[0] || null;
-    state.tfs = (tfRows || []).sort(
-      (a, b) => TF_ORDER.indexOf(a.timeframe) - TF_ORDER.indexOf(b.timeframe)
-    );
-    state.events = eventRows || [];
-    state.snapshots = snapRows || [];
-    state.parallel = parallelRows || [];
-    state.accuracy = accRows?.[0] || null;
-  } catch (err) {
-    state.error = err.message || String(err);
-  } finally {
-    state.loading = false;
-    state.countdown = REFRESH_INTERVAL_SEC;
-    render();
-  }
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function setText(id, text) {
@@ -143,73 +121,241 @@ function setHtml(id, html) {
   if (el) el.innerHTML = html;
 }
 
+function tfRank(tf) {
+  const idx = TF_ORDER.indexOf(String(tf || ""));
+  return idx === -1 ? TF_ORDER.length : idx;
+}
+
+function normalizeRiskLevel(raw, pctNum) {
+  const upper = raw !== null && raw !== undefined ? String(raw).toUpperCase().trim() : "";
+  if (VALID_RISKS.has(upper)) return upper;
+  if (pctNum !== null) {
+    if (pctNum >= 70) return "HIGH";
+    if (pctNum >= 50) return "ELEVATED";
+    if (pctNum >= 25) return "MODERATE";
+    return "LOW";
+  }
+  return "UNKNOWN";
+}
+
+function normalizeCompState(raw) {
+  const upper = raw !== null && raw !== undefined ? String(raw).toUpperCase().trim() : "";
+  return VALID_COMP_STATES.has(upper) ? upper : "UNKNOWN";
+}
+
+function humanizeEnum(val, fallback = "—") {
+  if (val === null || val === undefined || String(val).trim() === "") return fallback;
+  return String(val).replaceAll("_", " ");
+}
+
+function trendBadge(label) {
+  if (label === null || label === undefined || String(label).trim() === "") {
+    return `<span class="muted">—</span>`;
+  }
+  const t = String(label).toUpperCase().trim();
+  if (t === "BULLISH") return `<span class="badge badge-bull">BULLISH</span>`;
+  if (t === "BEARISH") return `<span class="badge badge-bear">BEARISH</span>`;
+  if (t === "SIDEWAYS") return `<span class="badge badge-side">SIDEWAYS</span>`;
+  if (t === "NEUTRAL") return `<span class="badge badge-neutral">NEUTRAL</span>`;
+  return `<span class="badge badge-neutral">${escapeHtml(humanizeEnum(t))}</span>`;
+}
+
+function horizonPill(prefix, label) {
+  const t = label !== null && label !== undefined ? String(label).toUpperCase().trim() : "";
+  const cls = t === "BULLISH" ? "bull" : t === "BEARISH" ? "bear" : t === "SIDEWAYS" ? "side" : "";
+  return `<span class="h-pill ${cls}">${escapeHtml(prefix)}: ${escapeHtml(t || "—")}</span>`;
+}
+
+function pctSpan(val) {
+  const n = toFiniteNum(val);
+  if (n === null) return `<span class="muted">—</span>`;
+  const cls = n > 0 ? "pos" : n < 0 ? "neg" : "";
+  return `<span class="${cls}">${escapeHtml(fmtPct(n, 2))}</span>`;
+}
+
+function updateRefreshUi() {
+  const btn = document.getElementById("refreshBtn");
+  if (btn) {
+    btn.disabled = state.loading;
+    btn.setAttribute("aria-busy", state.loading ? "true" : "false");
+    btn.textContent = state.loading ? "Refreshing…" : "Refresh";
+  }
+  updateHeartbeatText();
+}
+
+function updateHeartbeatText() {
+  const hb = document.getElementById("heartbeatText");
+  if (!hb) return;
+  if (state.loading) {
+    hb.textContent = "Refreshing live data…";
+    return;
+  }
+  if (state.error && !state.lastFetchedMs) {
+    hb.textContent = `Connection error • Retry in ${state.countdown}s`;
+    return;
+  }
+  if (state.error) {
+    hb.textContent = `Partial/stale (${fmtRelativeFromMs(state.lastFetchedMs)}) • Retry in ${state.countdown}s`;
+    return;
+  }
+  const dbAge = state.trend?.updated_at ? `DB ${fmtRelative(state.trend.updated_at)}` : "DB —";
+  const fetchAge = state.lastFetchedMs ? `Fetched ${fmtRelativeFromMs(state.lastFetchedMs)}` : "Connecting…";
+  hb.textContent = `${fetchAge} (${dbAge}) • Next ${state.countdown}s`;
+}
+
+async function sbGet(path) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${SUPABASE_URL}${path}`, {
+      headers: HEADERS,
+      cache: "no-store",
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const label = path.split("?")[0].replace("/rest/v1/", "");
+      throw new Error(`${label} HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    if (!Array.isArray(json)) {
+      const label = path.split("?")[0].replace("/rest/v1/", "");
+      throw new Error(`${label} returned unexpected payload`);
+    }
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchAllData() {
+  if (state.loading) return;
+  state.loading = true;
+  updateRefreshUi();
+
+  const endpoints = [
+    ["btc_trend_state", "/rest/v1/btc_trend_state?select=*&id=eq.1"],
+    ["btc_timeframe_state", "/rest/v1/btc_timeframe_state?select=*"],
+    ["btc_regime_events", "/rest/v1/btc_regime_events?select=*&order=created_at.desc.nullslast&limit=20"],
+    ["btc_trend_snapshots", "/rest/v1/btc_trend_snapshots?select=*&order=created_at.desc.nullslast&limit=24"],
+    ["v_btc_parallel_latest", "/rest/v1/v_btc_parallel_latest?select=*&order=snapshot_ts.desc.nullslast&limit=20"],
+    ["v_btc_model_accuracy", "/rest/v1/v_btc_model_accuracy?select=*"],
+  ];
+
+  const failures = [];
+  let anySuccess = false;
+
+  try {
+    const results = await Promise.allSettled(endpoints.map(([, path]) => sbGet(path)));
+
+    results.forEach((res, idx) => {
+      const [name] = endpoints[idx];
+      if (res.status === "fulfilled") {
+        anySuccess = true;
+        const rows = res.value;
+        if (name === "btc_trend_state") state.trend = rows[0] || null;
+        else if (name === "btc_timeframe_state") {
+          state.tfs = [...rows].sort((a, b) => tfRank(a.timeframe) - tfRank(b.timeframe));
+        } else if (name === "btc_regime_events") state.events = rows;
+        else if (name === "btc_trend_snapshots") state.snapshots = rows;
+        else if (name === "v_btc_parallel_latest") state.parallel = rows;
+        else if (name === "v_btc_model_accuracy") state.accuracy = rows[0] || null;
+      } else {
+        const msg = res.reason?.name === "AbortError"
+          ? `${name} timed out`
+          : (res.reason?.message || `${name} failed`);
+        failures.push(msg);
+      }
+    });
+
+    if (anySuccess) state.lastFetchedMs = Date.now();
+    state.error = failures.length > 0 ? failures.join(" • ") : null;
+  } catch (err) {
+    state.error = err?.message || String(err);
+  } finally {
+    state.loading = false;
+    state.countdown = REFRESH_INTERVAL_SEC;
+    updateRefreshUi();
+    render();
+  }
+}
+
 function renderHero() {
   const t = state.trend;
-  const hb = document.getElementById("heartbeatText");
+  const dot = document.getElementById("pulseDot");
+
   if (!t) {
-    if (hb) hb.textContent = state.error ? "Connection error — retrying…" : "No BTC state found";
+    setText("dataStatusPill", state.error ? "ERROR" : "NO DATA");
+    if (dot) dot.className = state.error ? "pulse-dot err" : "pulse-dot stale";
+    setText("riskBadge", "—");
+    setText("probPctVal", "—%");
+    setHtml("probAlerts", "");
     return;
   }
 
-  const pct = Number(t.defensive_prob_pct ?? 0);
-  const risk = String(t.risk_level || "LOW").toUpperCase();
-  const bd = t.prob_breakdown || {};
+  const pct = toFiniteNum(t.defensive_prob_pct);
+  const pctRounded = pct !== null ? Math.round(Math.max(0, Math.min(100, pct))) : null;
+  const risk = normalizeRiskLevel(t.risk_level, pctRounded);
+  const bd = t.prob_breakdown && typeof t.prob_breakdown === "object" ? t.prob_breakdown : {};
+  const dbMs = Date.parse(t.updated_at);
+  const isClientStale = Number.isFinite(dbMs) && Date.now() - dbMs > STALE_CLIENT_MS;
+  const isStale = String(t.data_status || "").toUpperCase() === "STALE" || isClientStale;
 
-  if (hb) {
-    hb.textContent = state.error
-      ? `Refresh failed • Retrying in ${state.countdown}s`
-      : `Updated ${fmtRelative(t.updated_at)} • Next refresh in ${state.countdown}s`;
+  if (state.error) {
+    setText("dataStatusPill", "PARTIAL ERROR");
+    if (dot) dot.className = "pulse-dot err";
+  } else if (isStale) {
+    setText("dataStatusPill", "DATA STALE");
+    if (dot) dot.className = "pulse-dot stale";
+  } else {
+    setText("dataStatusPill", "LIVE 24/7");
+    if (dot) dot.className = "pulse-dot";
   }
-
-  setText("dataStatusPill", t.data_status === "STALE" ? "DATA STALE" : "LIVE 24/7");
 
   const riskBadge = document.getElementById("riskBadge");
   if (riskBadge) {
-    riskBadge.textContent = `${risk} RISK`;
-    riskBadge.className = `risk-badge risk-${risk}`;
+    riskBadge.textContent = risk === "UNKNOWN" ? "RISK —" : `${risk} RISK`;
+    riskBadge.className = `risk-badge${VALID_RISKS.has(risk) ? ` risk-${risk}` : ""}`;
   }
 
-  setText("probPctVal", `${Math.round(pct)}%`);
+  setText("probPctVal", pctRounded !== null ? `${pctRounded}%` : "—%");
+  const track = document.getElementById("probBarTrack");
   const fill = document.getElementById("probBarFill");
+  const widthPct = pctRounded !== null ? pctRounded : 0;
+  if (track) track.setAttribute("aria-valuenow", String(widthPct));
   if (fill) {
-    fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-    fill.className = `prob-bar-fill risk-${risk}`;
+    fill.style.width = `${widthPct}%`;
+    fill.className = `prob-bar-fill${VALID_RISKS.has(risk) ? ` risk-${risk}` : ""}`;
   }
 
-  // Alerts
   const alerts = [];
-  if (t.early_shift && t.early_shift !== "NONE") {
-    const isBear = t.early_shift.includes("BEAR");
-    alerts.push(
-      `<span class="alert-pill ${isBear ? "danger" : ""}">${escapeHtml(
-        t.early_shift.replaceAll("_", " ")
-      )}</span>`
-    );
+  const shiftStr = t.early_shift ? String(t.early_shift).toUpperCase().trim() : "NONE";
+  if (shiftStr !== "NONE") {
+    const isBear = shiftStr === "EARLY_BEARISH_SHIFT";
+    const isBull = shiftStr === "EARLY_BULLISH_SHIFT";
+    const cls = isBear ? "danger" : isBull ? "bull" : "";
+    alerts.push(`<span class="alert-pill ${cls}">${escapeHtml(humanizeEnum(shiftStr))}</span>`);
   }
-  if (bd.oversold_bounce_risk) {
-    alerts.push(
-      `<span class="alert-pill warn">Oversold Bounce Risk (5m/15m RSI ≤ 25)</span>`
-    );
+  if (bd.oversold_bounce_risk === true) {
+    alerts.push(`<span class="alert-pill warn">Oversold Bounce Risk (5m/15m RSI ≤ 25)</span>`);
   }
-  if (pct >= 70) {
-    alerts.push(`<span class="alert-pill danger">High Defensive Pressure</span>`);
-  } else if (pct >= 50) {
-    alerts.push(`<span class="alert-pill warn">Early Bearish Zone (50–69%)</span>`);
+  if (pctRounded === null) {
+    alerts.push(`<span class="alert-pill">Risk score unavailable</span>`);
+  } else if (pctRounded >= 70) {
+    alerts.push(`<span class="alert-pill danger">High Defensive Zone (≥ 70%)</span>`);
+  } else if (pctRounded >= 50) {
+    alerts.push(`<span class="alert-pill warn">Elevated Defensive Zone (50–69%)</span>`);
   } else {
-    alerts.push(`<span class="alert-pill">No Strong Defensive Trigger</span>`);
+    alerts.push(`<span class="alert-pill">No Strong Defensive Trigger (&lt; 50%)</span>`);
   }
   setHtml("probAlerts", alerts.join(""));
 
-  // Telemetry cards
   setText("btcPriceVal", fmtPrice(t.btc_price));
-  const c24 = Number(t.btc_change_24h || 0);
-  setText("btc24hVal", `24h: ${fmtPct(c24, 2)}`);
-
+  setText("btc24hVal", `24h: ${fmtPct(t.btc_change_24h, 2)}`);
   setText("velocityVal", `${fmtPct(t.drop_1h_pct, 2)} / ${fmtPct(t.drop_4h_pct, 2)}`);
-  const fr = t.funding_rate !== null && t.funding_rate !== undefined && Number.isFinite(Number(t.funding_rate))
-    ? `${(Number(t.funding_rate) * 100).toFixed(4)}%`
-    : "—";
-  setText("fundingVal", `Funding: ${fr}`);
+
+  const frNum = toFiniteNum(t.funding_rate);
+  const frText = frNum !== null ? `${(frNum * 100).toFixed(4)}%` : "—";
+  setText("fundingVal", `Funding: ${frText}${bd.velocity?.funding_stale === true ? " (stale)" : ""}`);
 
   setHtml(
     "horizonRow",
@@ -219,135 +365,137 @@ function renderHero() {
       horizonPill("L", t.long_term_trend),
     ].join("")
   );
-  setText("earlyShiftVal", `Overall Score: ${fmtNum(t.overall_score, 1)} (${t.overall_mode || "—"})`);
-
-  setText("sessionVal", String(t.session_name || "OFF_HOURS").replaceAll("_", " "));
-  setText(
-    "sourceVal",
-    `Feed: ${String(t.exchange_source || "binance").toUpperCase()}${t.is_weekend ? " • Weekend" : ""}`
-  );
+  setText("earlyShiftVal", `Overall Score: ${fmtNum(t.overall_score, 1)} (${humanizeEnum(t.overall_mode)})`);
+  setText("sessionVal", humanizeEnum(t.session_name));
+  const feedName = t.exchange_source ? String(t.exchange_source).toUpperCase() : "—";
+  setText("sourceVal", `Feed: ${feedName}${t.is_weekend === true ? " • Weekend" : ""}`);
 }
 
 function barClass(score, max) {
-  const ratio = max > 0 ? score / max : 0;
+  const s = toFiniteNum(score);
+  const m = toFiniteNum(max);
+  if (s === null || m === null || m <= 0) return "low";
+  const ratio = s / m;
   if (ratio >= 0.7) return "high";
-  if (ratio >= 0.45) return "elev";
+  if (ratio >= 0.5) return "elev";
   return "low";
 }
 
 function renderBreakdown() {
   const t = state.trend;
-  const listEl = document.getElementById("factorsList");
-  if (!t || !t.prob_breakdown) {
-    listEl.innerHTML = `<div class="muted">Breakdown unavailable.</div>`;
+  if (!t || !t.prob_breakdown || typeof t.prob_breakdown !== "object") {
+    setText("breakdownPctInline", "—%");
+    setText("modelVersionTag", "—");
+    setHtml("factorsList", `<div class="muted">Breakdown unavailable.</div>`);
+    setText("btBucketLabel", "—");
+    setHtml("btGrid", `<div class="muted">Backtest stats unavailable.</div>`);
+    setText("btFoot", "");
     return;
   }
+
   const bd = t.prob_breakdown;
-  document.getElementById("breakdownPctInline").textContent = `${Math.round(
-    Number(t.defensive_prob_pct || 0)
-  )}%`;
-  document.getElementById("modelVersionTag").textContent = t.model_version || "v1.0-prob";
+  const pct = toFiniteNum(t.defensive_prob_pct);
+  setText("breakdownPctInline", pct !== null ? `${Math.round(pct)}%` : "—%");
+  setText("modelVersionTag", bd.prob_model_version || t.prob_model_version || t.model_version || "—");
+
+  const frNum = toFiniteNum(bd.velocity?.funding_rate);
+  const frStr = frNum !== null ? `${(frNum * 100).toFixed(4)}%` : "—";
 
   const items = [
     {
       name: "Short-Term Breakdown (5m & 15m)",
-      score: bd.short_term?.score ?? 0,
+      score: bd.short_term?.score,
       max: bd.short_term?.max ?? 25,
-      detail: `15m ${bd.short_term?.tf_15m_structure || "—"} • 15m RSI ${fmtNum(
-        bd.short_term?.tf_15m_rsi,
-        1
-      )} • 5m RSI ${fmtNum(bd.short_term?.tf_5m_rsi, 1)}`,
+      detail: `15m ${humanizeEnum(bd.short_term?.tf_15m_structure)} • 15m RSI ${fmtNum(bd.short_term?.tf_15m_rsi, 1)} • 5m RSI ${fmtNum(bd.short_term?.tf_5m_rsi, 1)}`,
     },
     {
       name: "Medium-Term Pressure (1h)",
-      score: bd.medium_1h?.score ?? 0,
+      score: bd.medium_1h?.score,
       max: bd.medium_1h?.max ?? 30,
-      detail: `RSI ${fmtNum(bd.medium_1h?.rsi, 1)} • ADX ${fmtNum(
-        bd.medium_1h?.adx,
-        1
-      )} • +DI ${fmtNum(bd.medium_1h?.plus_di, 1)} / -DI ${fmtNum(
-        bd.medium_1h?.minus_di,
-        1
-      )} • RVOL ${fmtNum(bd.medium_1h?.rvol, 2)}`,
+      detail: `RSI ${fmtNum(bd.medium_1h?.rsi, 1)} • ADX ${fmtNum(bd.medium_1h?.adx, 1)} • +DI ${fmtNum(bd.medium_1h?.plus_di, 1)} / -DI ${fmtNum(bd.medium_1h?.minus_di, 1)} • RVOL ${fmtNum(bd.medium_1h?.rvol, 2, "x")}`,
     },
     {
-      name: "4H Trend Context (4h)",
-      score: bd.context_4h?.score ?? 0,
+      name: "4H Trend Context",
+      score: bd.context_4h?.score,
       max: bd.context_4h?.max ?? 20,
-      detail: `RSI ${fmtNum(bd.context_4h?.rsi, 1)} • ADX ${fmtNum(
-        bd.context_4h?.adx,
-        1
-      )} • +DI ${fmtNum(bd.context_4h?.plus_di, 1)} / -DI ${fmtNum(
-        bd.context_4h?.minus_di,
-        1
-      )}`,
+      detail: `RSI ${fmtNum(bd.context_4h?.rsi, 1)} • ADX ${fmtNum(bd.context_4h?.adx, 1)} • +DI ${fmtNum(bd.context_4h?.plus_di, 1)} / -DI ${fmtNum(bd.context_4h?.minus_di, 1)}`,
     },
     {
       name: "Daily Overextension (1d)",
-      score: bd.daily_1d?.score ?? 0,
+      score: bd.daily_1d?.score,
       max: bd.daily_1d?.max ?? 10,
-      detail: `Trend ${bd.daily_1d?.trend || "—"} • RSI ${fmtNum(bd.daily_1d?.rsi, 1)}`,
+      detail: `Trend ${humanizeEnum(bd.daily_1d?.trend)} • RSI ${fmtNum(bd.daily_1d?.rsi, 1)}${bd.daily_1d?.di_bearish ? " • -DI > +DI" : ""}`,
     },
     {
       name: "Live Drop Velocity & Funding",
-      score: bd.velocity?.score ?? 0,
+      score: bd.velocity?.score,
       max: bd.velocity?.max ?? 15,
-      detail: `1h ${fmtPct(bd.velocity?.drop_1h_pct, 2)} • 4h ${fmtPct(
-        bd.velocity?.drop_4h_pct,
-        2
-      )} • Funding ${
-        bd.velocity?.funding_rate !== null && bd.velocity?.funding_rate !== undefined
-          ? (Number(bd.velocity.funding_rate) * 100).toFixed(4) + "%"
-          : "—"
-      }`,
+      detail: `1h ${fmtPct(bd.velocity?.drop_1h_pct, 2)} • 4h ${fmtPct(bd.velocity?.drop_4h_pct, 2)} • Funding ${frStr}${bd.velocity?.funding_stale === true ? " (stale)" : ""}`,
     },
   ];
 
-  listEl.innerHTML = items
-    .map((it) => {
-      const w = it.max > 0 ? Math.min(100, (Number(it.score) / Number(it.max)) * 100) : 0;
-      const cls = barClass(Number(it.score), Number(it.max));
-      return `
-        <div class="factor-item">
-          <div class="factor-top">
-            <span class="factor-name">${escapeHtml(it.name)}</span>
-            <span class="factor-score">${it.score} / ${it.max} pts</span>
+  setHtml(
+    "factorsList",
+    items
+      .map((it) => {
+        const s = toFiniteNum(it.score);
+        const m = toFiniteNum(it.max);
+        const rawW = s !== null && m !== null && m > 0 ? (s / m) * 100 : 0;
+        const w = Number.isFinite(rawW) ? Math.max(0, Math.min(100, rawW)) : 0;
+        const cls = barClass(s, m);
+        return `
+          <div class="factor-item">
+            <div class="factor-top">
+              <span class="factor-name">${escapeHtml(it.name)}</span>
+              <span class="factor-score">${escapeHtml(fmtInt(s, "—"))} / ${escapeHtml(fmtInt(m, "—"))} pts</span>
+            </div>
+            <div class="factor-track">
+              <div class="factor-fill ${cls}" data-w="${w.toFixed(1)}"></div>
+            </div>
+            <div class="factor-detail">${escapeHtml(it.detail)}</div>
           </div>
-          <div class="factor-track">
-            <div class="factor-fill ${cls}" style="width:${w.toFixed(1)}%"></div>
-          </div>
-          <div class="factor-detail">${escapeHtml(it.detail)}</div>
-        </div>
-      `;
-    })
-    .join("");
+        `;
+      })
+      .join("")
+  );
+  document.querySelectorAll("#factorsList .factor-fill[data-w]").forEach((el) => {
+    const val = toFiniteNum(el.dataset.w);
+    el.style.width = `${val !== null ? Math.max(0, Math.min(100, val)) : 0}%`;
+  });
 
-  // Backtest stats panel
   const bt = bd.backtest_1h_stats;
-  if (bt) {
-    setText("btBucketLabel", `${bt.bucket}%`);
-    const avgRet = Number(bt.avg_ret_12h || 0);
-    setHtml("btGrid", `
-      <div class="bt-card">
-        <div class="bt-label">Chance of -1.5%+ Drop (12h)</div>
-        <div class="bt-value neg">${fmtNum(bt.prob_drop_1_5pct_12h, 1)}%</div>
-      </div>
-      <div class="bt-card">
-        <div class="bt-label">Closed Lower 12h Later</div>
-        <div class="bt-value">${fmtNum(bt.pct_closed_lower_12h, 1)}%</div>
-      </div>
-      <div class="bt-card">
-        <div class="bt-label">Avg 12h Drawdown</div>
-        <div class="bt-value neg">${fmtPct(bt.avg_dd_12h, 2)}</div>
-      </div>
-      <div class="bt-card">
-        <div class="bt-label">Avg 12h Return</div>
-        <div class="bt-value ${avgRet >= 0 ? "pos" : "neg"}">${fmtPct(avgRet, 2)}</div>
-      </div>
-    `);
-    setText("btFoot",
-      `Based on ${bt.bars_tested} historical closed 1h BTC candles in the ${bt.bucket}% zone ` +
-      `(Chance of -2.5%+ drop in 12h: ${fmtNum(bt.prob_drop_2_5pct_12h, 1)}%).`
+  const barsNum = toFiniteNum(bt?.bars_tested);
+  if (bt && barsNum !== null && barsNum > 0) {
+    const bucketTxt = bt.bucket ? String(bt.bucket).replace("-", "–") + "%" : "—";
+    setText("btBucketLabel", bucketTxt);
+    const avgRetNum = toFiniteNum(bt.avg_ret_12h);
+    const retCls = avgRetNum === null ? "" : avgRetNum >= 0 ? "pos" : "neg";
+    setHtml(
+      "btGrid",
+      `
+        <div class="bt-card">
+          <div class="bt-label">Chance of -1.5%+ Drop (12h)</div>
+          <div class="bt-value neg">${escapeHtml(fmtNum(bt.prob_drop_1_5pct_12h, 1, "%"))}</div>
+        </div>
+        <div class="bt-card">
+          <div class="bt-label">Closed Lower 12h Later</div>
+          <div class="bt-value">${escapeHtml(fmtNum(bt.pct_closed_lower_12h, 1, "%"))}</div>
+        </div>
+        <div class="bt-card">
+          <div class="bt-label">Avg 12h Drawdown</div>
+          <div class="bt-value neg">${escapeHtml(fmtPct(bt.avg_dd_12h, 2))}</div>
+        </div>
+        <div class="bt-card">
+          <div class="bt-label">Avg 12h Return</div>
+          <div class="bt-value ${retCls}">${escapeHtml(fmtPct(bt.avg_ret_12h, 2))}</div>
+        </div>
+      `
+    );
+    setText(
+      "btFoot",
+      `Based on ${fmtInt(barsNum)} historical closed 1h BTC candles in the ${bucketTxt} zone ` +
+      `(Chance of -2.5%+ drop in 12h: ${fmtNum(bt.prob_drop_2_5pct_12h, 1, "%")}). ` +
+      (bt.methodology_note ? String(bt.methodology_note) : "")
     );
   } else {
     setText("btBucketLabel", "—");
@@ -356,296 +504,340 @@ function renderBreakdown() {
   }
 }
 
-function renderMtfTable() {
-  const tbody = document.getElementById("mtfTableBody");
-  if (!state.tfs.length) {
-    tbody.innerHTML = `<tr><td colspan="10" class="muted center">No timeframe data yet.</td></tr>`;
-    return;
-  }
-  const latestUpdate = state.tfs.reduce(
-    (max, r) => (r.updated_at && r.updated_at > max ? r.updated_at : max),
-    ""
+function renderAccuracyStrip() {
+  const acc = state.accuracy || {};
+  const leadStr = fmtNum(acc.avg_lead_minutes, 0, "m");
+  const divStr = fmtNum(acc.avg_divergence_min, 0, "m");
+  const dirAcc = fmtNum(acc.direction_accuracy_pct, 1, "%");
+  const ewRate = fmtNum(acc.ew_hit_rate_pct, 1, "%");
+
+  setHtml(
+    "accuracyStrip",
+    `
+      <div class="acc-card">
+        <div class="acc-label">Evaluated (12h)</div>
+        <div class="acc-val">${escapeHtml(fmtInt(acc.evaluated_count, "0"))}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Pending (12h)</div>
+        <div class="acc-val">${escapeHtml(fmtInt(acc.pending_count, "0"))}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Direction Accuracy</div>
+        <div class="acc-val">${escapeHtml(dirAcc)}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Early Warn Hit Rate</div>
+        <div class="acc-val">${escapeHtml(ewRate)}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Avg Time to ±1%</div>
+        <div class="acc-val">${escapeHtml(leadStr)}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Avg Div Episode</div>
+        <div class="acc-val">${escapeHtml(divStr)}</div>
+      </div>
+    `
   );
-  document.getElementById("mtfUpdatedText").textContent = `Updated: ${fmtRelative(latestUpdate)}`;
 
-  tbody.innerHTML = state.tfs
-    .map(
-      (r) => `
-      <tr>
-        <td><strong>${escapeHtml(r.timeframe)}</strong></td>
-        <td>${trendBadge(r.trend_label)}</td>
-        <td>${escapeHtml(String(r.structure_label || "—").replaceAll("_", " "))}</td>
-        <td>${trendBadge(r.momentum_state)}</td>
-        <td class="num">${fmtNum(r.rsi_14, 1)}</td>
-        <td class="num">${fmtNum(r.adx_14, 1)}</td>
-        <td class="num">${fmtNum(r.plus_di, 1)} / ${fmtNum(r.minus_di, 1)}</td>
-        <td class="num">${pctSpan(r.roc_10)}</td>
-        <td class="num">${fmtNum(r.rvol, 2)}x</td>
-        <td class="num muted">${fmtTimeBDT(r.last_candle_time)}</td>
-      </tr>
-    `
-    )
-    .join("");
-}
-
-function renderEvents() {
-  const tbody = document.getElementById("eventsTableBody");
-  if (!state.events.length) {
-    tbody.innerHTML = `<tr><td colspan="9" class="muted center">No regime shift events recorded yet.</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = state.events
-    .map(
-      (e) => `
-      <tr>
-        <td class="muted">${fmtTimeBDT(e.created_at)}</td>
-        <td>${trendBadge(e.previous_mode)} → ${trendBadge(e.new_mode)}</td>
-        <td class="num">${fmtPrice(e.btc_price)}</td>
-        <td class="num">${pctSpan(e.pre_1h_pct)}</td>
-        <td class="num">${pctSpan(e.post_15m_pct)}</td>
-        <td class="num">${pctSpan(e.post_1h_pct)}</td>
-        <td class="num">${pctSpan(e.post_4h_pct)}</td>
-        <td class="num">${pctSpan(e.post_24h_pct)}</td>
-        <td class="muted">${escapeHtml(e.trigger_summary || "—")}</td>
-      </tr>
-    `
-    )
-    .join("");
-}
-
-function renderSnapshots() {
-  const tbody = document.getElementById("snapshotsTableBody");
-  if (!state.snapshots.length) {
-    tbody.innerHTML = `<tr><td colspan="7" class="muted center">No snapshots yet.</td></tr>`;
-    return;
-  }
-  tbody.innerHTML = state.snapshots
-    .map((s) => {
-      const p = s.defensive_prob_pct;
-      const risk = s.risk_level || "—";
-      const riskCls =
-        risk === "HIGH" ? "badge-bear" : risk === "ELEVATED" ? "badge-side" : risk === "MODERATE" ? "badge-blue" : "badge-bull";
-      return `
-        <tr>
-          <td class="muted">${fmtTimeBDT(s.created_at)}</td>
-          <td class="num">${fmtPrice(s.btc_price)}</td>
-          <td class="num"><strong>${p !== null && p !== undefined ? Math.round(Number(p)) + "%" : "—"}</strong></td>
-          <td>${p !== null && p !== undefined ? `<span class="badge ${riskCls}">${escapeHtml(risk)}</span>` : "—"}</td>
-          <td>${trendBadge(s.overall_mode)}</td>
-          <td class="muted">${escapeHtml(s.short_term_trend)} / ${escapeHtml(s.medium_term_trend)} / ${escapeHtml(s.long_term_trend)}</td>
-          <td class="muted">${escapeHtml(String(s.early_shift || "NONE").replaceAll("_", " "))}</td>
-        </tr>
-      `;
-    })
-    .join("");
+  const rz = acc.by_risk_level && typeof acc.by_risk_level === "object" ? acc.by_risk_level : {};
+  setHtml(
+    "riskZoneStrip",
+    ["LOW", "MODERATE", "ELEVATED", "HIGH"]
+      .map((zone) => {
+        const z = rz[zone] || {};
+        const tot = toFiniteNum(z.total) ?? 0;
+        const cor = toFiniteNum(z.correct) ?? 0;
+        const pct = tot > 0 ? `${Math.round((cor / tot) * 100)}% (${Math.round(cor)}/${Math.round(tot)})` : `— (0)`;
+        return `<div class="rz-card"><span class="muted">${escapeHtml(zone)} Zone</span><strong>${escapeHtml(pct)}</strong></div>`;
+      })
+      .join("")
+  );
 }
 
 function renderParallel() {
-  const latest = state.parallel[0];
-  const tsTag = document.getElementById("parallelTsTag");
-  const modelEl = document.getElementById("modelPredStream");
-  const liveEl = document.getElementById("liveMarketStream");
-  const concEl = document.getElementById("parallelConclusion");
-  const accEl = document.getElementById("accuracyStrip");
-  const tbody = document.getElementById("parallelHistoryBody");
+  renderAccuracyStrip();
 
+  const latest = state.parallel[0];
   if (!latest) {
-    if (tsTag) tsTag.textContent = "Snapshot: —";
-    if (modelEl) modelEl.innerHTML = `<div class="muted">No parallel snapshot recorded yet.</div>`;
-    if (liveEl) liveEl.innerHTML = `<div class="muted">Waiting for first 15m snapshot…</div>`;
-    if (concEl) concEl.innerHTML = `<div class="muted">Comparison will appear once recorded.</div>`;
-    if (tbody) tbody.innerHTML = `<tr><td colspan="10" class="muted center">No comparison records yet.</td></tr>`;
+    setText("parallelTsTag", "Snapshot: —");
+    setHtml("modelPredStream", `<div class="muted">No parallel snapshot recorded yet.</div>`);
+    setHtml("liveMarketStream", `<div class="muted">Waiting for first 15m snapshot…</div>`);
+    setHtml("parallelConclusion", `<div class="muted">Comparison will appear once recorded.</div>`);
+    setHtml("parallelHistoryBody", `<tr><td colspan="10" class="muted center">No comparison records yet.</td></tr>`);
     return;
   }
 
-  if (tsTag) tsTag.textContent = `Snapshot: ${fmtTimeBDT(latest.snapshot_ts)} (12h horizon)`;
+  setText("parallelTsTag", `Snapshot: ${fmtTimeBDT(latest.snapshot_ts)} (12h horizon)`);
 
-  // Stream 1: Model Prediction
-  modelEl.innerHTML = `
-    <div class="kv-item">
-      <span class="kv-label">Defensive Prob</span>
-      <span class="kv-val">${Math.round(Number(latest.defensive_prob_pct || 0))}%</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Risk Level</span>
-      <span class="kv-val">${escapeHtml(latest.risk_level)}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Predicted Direction</span>
-      <span class="kv-val">${trendBadge(latest.predicted_direction)}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Predicted Momentum</span>
-      <span class="kv-val">${trendBadge(latest.predicted_momentum)}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Early Warning</span>
-      <span class="kv-val">${escapeHtml(String(latest.early_warning || "NONE").replaceAll("_", " "))}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Reversal Risk</span>
-      <span class="kv-val">${fmtNum(latest.reversal_risk, 1)}%</span>
-    </div>
-  `;
+  const predProb = toFiniteNum(latest.defensive_prob_pct);
+  setHtml(
+    "modelPredStream",
+    `
+      <div class="kv-item">
+        <span class="kv-label">Defensive Risk</span>
+        <span class="kv-val">${escapeHtml(predProb !== null ? Math.round(predProb) + "%" : "—")}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Risk Level</span>
+        <span class="kv-val">${escapeHtml(normalizeRiskLevel(latest.risk_level, predProb))}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Predicted Direction</span>
+        <span class="kv-val">${trendBadge(latest.predicted_direction)}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Predicted Momentum</span>
+        <span class="kv-val">${trendBadge(latest.predicted_momentum)}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Early Warning</span>
+        <span class="kv-val">${escapeHtml(humanizeEnum(latest.early_warning, "NONE"))}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Reversal Risk</span>
+        <span class="kv-val">${escapeHtml(fmtNum(latest.reversal_risk, 1, "%"))}</span>
+      </div>
+    `
+  );
 
-  // Stream 2: Live Market Reality
-  const tfsObj = latest.tf_trends || {};
+  const tfsObj = latest.tf_trends && typeof latest.tf_trends === "object" ? latest.tf_trends : {};
   const tfLine = TF_ORDER.map((tf) => {
-    const tr = tfsObj[tf]?.trend;
+    const rawEntry = tfsObj[tf];
+    const trRaw = typeof rawEntry === "string" ? rawEntry : rawEntry?.trend;
+    const tr = trRaw ? String(trRaw).toUpperCase().trim() : "";
     const short = tr === "BULLISH" ? "BULL" : tr === "BEARISH" ? "BEAR" : tr === "SIDEWAYS" ? "SIDE" : "—";
     return `${tf}:${short}`;
-  }).join("  •  ");
-  const hasVol =
-    latest.actual_volatility_pct !== null &&
-    latest.actual_volatility_pct !== undefined &&
-    Number.isFinite(Number(latest.actual_volatility_pct));
+  }).join(" • ");
 
-  liveEl.innerHTML = `
-    <div class="kv-item">
-      <span class="kv-label">Live BTC Price</span>
-      <span class="kv-val">${fmtPrice(latest.live_btc_price)}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Actual Direction (Now)</span>
-      <span class="kv-val">${trendBadge(latest.actual_direction_now)}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Actual Momentum</span>
-      <span class="kv-val">${trendBadge(latest.actual_momentum)}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Volatility (1h ATR%)</span>
-      <span class="kv-val">${hasVol ? fmtNum(latest.actual_volatility_pct, 2) + "%" : "—"}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Market Structure</span>
-      <span class="kv-val">${escapeHtml(String(latest.market_structure || "RANGING").replaceAll("_", " "))}</span>
-    </div>
-    <div class="kv-item">
-      <span class="kv-label">Move 1h / 4h / 24h</span>
-      <span class="kv-val">${fmtPct(latest.move_1h_pct, 1)} / ${fmtPct(latest.move_4h_pct, 1)} / ${fmtPct(latest.move_24h_pct, 1)}</span>
-    </div>
-    <div class="kv-item kv-wide">
-      <span class="kv-label">TF Trends (5m → 1d)</span>
-      <span class="kv-val muted">${escapeHtml(tfLine)}</span>
-    </div>
-  `;
+  setHtml(
+    "liveMarketStream",
+    `
+      <div class="kv-item">
+        <span class="kv-label">Snapshot Price</span>
+        <span class="kv-val">${escapeHtml(fmtPrice(latest.live_btc_price))}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Observed Direction</span>
+        <span class="kv-val">${trendBadge(latest.actual_direction_now)}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Observed Momentum</span>
+        <span class="kv-val">${trendBadge(latest.actual_momentum)}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Volatility (1h ATR%)</span>
+        <span class="kv-val">${escapeHtml(fmtNum(latest.actual_volatility_pct, 2, "%"))}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Market Structure</span>
+        <span class="kv-val">${escapeHtml(humanizeEnum(latest.market_structure))}</span>
+      </div>
+      <div class="kv-item">
+        <span class="kv-label">Move 1h / 4h / 24h</span>
+        <span class="kv-val">${escapeHtml(fmtPct(latest.move_1h_pct, 1))} / ${escapeHtml(fmtPct(latest.move_4h_pct, 1))} / ${escapeHtml(fmtPct(latest.move_24h_pct, 1))}</span>
+      </div>
+      <div class="kv-item kv-wide">
+        <span class="kv-label">TF Trends (5m → 1d)</span>
+        <span class="kv-val muted">${escapeHtml(tfLine)}</span>
+      </div>
+    `
+  );
 
-  // Conclusion bar
-  const cState = latest.live_comparison_state || "ALIGNED";
-  const dueText = latest.outcome_status === "EVALUATED"
-    ? `12h Outcome Evaluated: ${latest.actual_12h_direction} (${fmtPct(latest.actual_12h_return_pct, 2)})`
-    : `12h Outcome: PENDING (due ${fmtTimeBDT(latest.evaluation_due_at)})`;
-  concEl.innerHTML = `
-    <div class="conc-left">
-      <span class="conc-state state-${escapeHtml(cState)}">${escapeHtml(cState.replaceAll("_", " "))}</span>
-      <span class="conc-reason">${escapeHtml(latest.comparison_reason || "—")}</span>
-    </div>
-    <div class="conc-right">${escapeHtml(dueText)} • Div: ${latest.divergence_duration_min || 0}m</div>
-  `;
-
-  // Accuracy summary (only EVALUATED 12h outcomes)
-  const acc = state.accuracy || {};
-  accEl.innerHTML = `
-    <div class="acc-card">
-      <div class="acc-label">Evaluated (12h)</div>
-      <div class="acc-val">${acc.evaluated_count ?? 0}</div>
-    </div>
-    <div class="acc-card">
-      <div class="acc-label">Pending (12h)</div>
-      <div class="acc-val">${acc.pending_count ?? 0}</div>
-    </div>
-    <div class="acc-card">
-      <div class="acc-label">Direction Accuracy</div>
-      <div class="acc-val">${acc.direction_accuracy_pct !== null && acc.direction_accuracy_pct !== undefined ? fmtNum(acc.direction_accuracy_pct, 1) + "%" : "—"}</div>
-    </div>
-    <div class="acc-card">
-      <div class="acc-label">Early Warn Hit Rate</div>
-      <div class="acc-val">${acc.ew_hit_rate_pct !== null && acc.ew_hit_rate_pct !== undefined ? fmtNum(acc.ew_hit_rate_pct, 1) + "%" : "—"}</div>
-    </div>
-    <div class="acc-card">
-      <div class="acc-label">Avg Lead Time</div>
-      <div class="acc-val">${acc.avg_lead_minutes !== null && acc.avg_lead_minutes !== undefined ? acc.avg_lead_minutes + "m" : "—"}</div>
-    </div>
-    <div class="acc-card">
-      <div class="acc-label">Avg Divergence</div>
-      <div class="acc-val">${acc.avg_divergence_min !== null && acc.avg_divergence_min !== undefined ? acc.avg_divergence_min + "m" : "—"}</div>
-    </div>
-  `;
-
-  // Risk zone accuracy strip
-  const rz = acc.by_risk_level || {};
-  const rzEl = document.getElementById("riskZoneStrip");
-  if (rzEl) {
-    rzEl.innerHTML = ["LOW", "MODERATE", "ELEVATED", "HIGH"]
-      .map((zone) => {
-        const z = rz[zone] || { total: 0, correct: 0 };
-        const pct = z.total > 0 ? `${Math.round((z.correct / z.total) * 100)}% (${z.correct}/${z.total})` : `— (0)`;
-        return `<div class="rz-card"><span class="muted">${zone} Zone</span><strong>${pct}</strong></div>`;
-      })
-      .join("");
+  const cState = normalizeCompState(latest.live_comparison_state);
+  let dueText = `12h Outcome: PENDING (due ${fmtTimeBDT(latest.evaluation_due_at)})`;
+  if (latest.outcome_status === "EVALUATED") {
+    dueText = `12h Evaluated: ${humanizeEnum(latest.actual_12h_direction)} (${fmtPct(latest.actual_12h_return_pct, 2)})`;
+  } else if (latest.outcome_status === "UNAVAILABLE") {
+    dueText = `12h Outcome: UNAVAILABLE (${latest.outcome_reason || "gap"})`;
   }
 
-  // History table
-  tbody.innerHTML = state.parallel
-    .map((r) => {
-      const outcomeCell = r.outcome_status === "EVALUATED"
-        ? trendBadge(r.actual_12h_direction)
-        : `<span class="badge badge-blue">PENDING</span>`;
-      const correctCell = r.direction_correct === true
-        ? `<span class="pos">YES</span>`
-        : r.direction_correct === false
-          ? `<span class="neg">NO</span>`
-          : `<span class="muted">—</span>`;
-      return `
-        <tr>
-          <td class="muted">${fmtTimeBDT(r.snapshot_ts)}</td>
-          <td>${trendBadge(r.predicted_direction)}</td>
-          <td>${trendBadge(r.actual_direction_now)}</td>
-          <td><span class="conc-state state-${escapeHtml(r.live_comparison_state)}" style="font-size:10px;padding:2px 8px;">${escapeHtml(String(r.live_comparison_state).replaceAll("_", " "))}</span></td>
-          <td class="num">${Math.round(Number(r.defensive_prob_pct || 0))}%</td>
-          <td class="num">${fmtPrice(r.base_btc_price)}</td>
-          <td>${outcomeCell}</td>
-          <td class="num">${pctSpan(r.actual_12h_return_pct)}</td>
-          <td class="num">${pctSpan(r.actual_12h_max_drawdown_pct)}</td>
-          <td>${correctCell}</td>
-        </tr>
-      `;
-    })
-    .join("");
+  setHtml(
+    "parallelConclusion",
+    `
+      <div class="conc-left">
+        <span class="conc-state state-${cState}">${escapeHtml(humanizeEnum(cState))}</span>
+        <span class="conc-reason">${escapeHtml(latest.comparison_reason || "—")}</span>
+      </div>
+      <div class="conc-right">${escapeHtml(dueText)} • Div: ${escapeHtml(fmtInt(latest.divergence_duration_min, "0"))}m</div>
+    `
+  );
+
+  setHtml(
+    "parallelHistoryBody",
+    state.parallel
+      .map((r) => {
+        const cs = normalizeCompState(r.live_comparison_state);
+        const rp = toFiniteNum(r.defensive_prob_pct);
+        const outcomeCell = r.outcome_status === "EVALUATED"
+          ? trendBadge(r.actual_12h_direction)
+          : r.outcome_status === "UNAVAILABLE"
+            ? `<span class="badge badge-neutral">UNAVAILABLE</span>`
+            : `<span class="badge badge-blue">PENDING</span>`;
+        const correctCell = r.direction_correct === true
+          ? `<span class="pos">YES</span>`
+          : r.direction_correct === false
+            ? `<span class="neg">NO</span>`
+            : `<span class="muted">—</span>`;
+        return `
+          <tr>
+            <td class="muted">${escapeHtml(fmtTimeBDT(r.snapshot_ts))}</td>
+            <td>${trendBadge(r.predicted_direction)}</td>
+            <td>${trendBadge(r.actual_direction_now)}</td>
+            <td><span class="conc-state conc-state-sm state-${cs}">${escapeHtml(humanizeEnum(cs))}</span></td>
+            <td class="num">${escapeHtml(rp !== null ? Math.round(rp) + "%" : "—")}</td>
+            <td class="num">${escapeHtml(fmtPrice(r.base_btc_price))}</td>
+            <td>${outcomeCell}</td>
+            <td class="num">${pctSpan(r.actual_12h_return_pct)}</td>
+            <td class="num">${pctSpan(r.actual_12h_max_drawdown_pct)}</td>
+            <td>${correctCell}</td>
+          </tr>
+        `;
+      })
+      .join("")
+  );
+}
+
+function renderMtfTable() {
+  if (!state.tfs.length) {
+    setText("mtfUpdatedText", "Updated: —");
+    setHtml("mtfTableBody", `<tr><td colspan="10" class="muted center">No timeframe data yet.</td></tr>`);
+    return;
+  }
+  const latestMs = state.tfs.reduce((max, r) => {
+    const ms = Date.parse(r.updated_at);
+    return Number.isFinite(ms) && ms > max ? ms : max;
+  }, -Infinity);
+  setText("mtfUpdatedText", `Updated: ${Number.isFinite(latestMs) ? fmtRelativeFromMs(latestMs) : "—"}`);
+
+  setHtml(
+    "mtfTableBody",
+    state.tfs
+      .map(
+        (r) => `
+          <tr>
+            <td><strong>${escapeHtml(r.timeframe || "—")}</strong></td>
+            <td>${trendBadge(r.trend_label)}</td>
+            <td>${escapeHtml(humanizeEnum(r.structure_label))}</td>
+            <td>${trendBadge(r.momentum_state)}</td>
+            <td class="num">${escapeHtml(fmtNum(r.rsi_14, 1))}</td>
+            <td class="num">${escapeHtml(fmtNum(r.adx_14, 1))}</td>
+            <td class="num">${escapeHtml(fmtNum(r.plus_di, 1))} / ${escapeHtml(fmtNum(r.minus_di, 1))}</td>
+            <td class="num">${pctSpan(r.roc_10)}</td>
+            <td class="num">${escapeHtml(fmtNum(r.rvol, 2, "x"))}</td>
+            <td class="num muted">${escapeHtml(fmtTimeBDT(r.last_candle_time))}</td>
+          </tr>
+        `
+      )
+      .join("")
+  );
+}
+
+function renderEvents() {
+  if (!state.events.length) {
+    setHtml("eventsTableBody", `<tr><td colspan="10" class="muted center">No regime shift events recorded yet.</td></tr>`);
+    return;
+  }
+  setHtml(
+    "eventsTableBody",
+    state.events
+      .map(
+        (e) => `
+          <tr>
+            <td class="muted">${escapeHtml(fmtTimeBDT(e.created_at))}</td>
+            <td>${trendBadge(e.previous_mode)} → ${trendBadge(e.new_mode)}</td>
+            <td class="num">${escapeHtml(fmtPrice(e.btc_price))}</td>
+            <td class="num">${pctSpan(e.pre_1h_pct)}</td>
+            <td class="num">${pctSpan(e.post_15m_pct)}</td>
+            <td class="num">${pctSpan(e.post_30m_pct)}</td>
+            <td class="num">${pctSpan(e.post_1h_pct)}</td>
+            <td class="num">${pctSpan(e.post_4h_pct)}</td>
+            <td class="num">${pctSpan(e.post_24h_pct)}</td>
+            <td class="muted wrap-cell">${escapeHtml(e.trigger_summary || "—")}</td>
+          </tr>
+        `
+      )
+      .join("")
+  );
+}
+
+function renderSnapshots() {
+  if (!state.snapshots.length) {
+    setHtml("snapshotsTableBody", `<tr><td colspan="7" class="muted center">No snapshots yet.</td></tr>`);
+    return;
+  }
+  setHtml(
+    "snapshotsTableBody",
+    state.snapshots
+      .map((s) => {
+        const p = toFiniteNum(s.defensive_prob_pct);
+        const risk = s.risk_level ? normalizeRiskLevel(s.risk_level, p) : "UNKNOWN";
+        const riskCls =
+          risk === "HIGH" ? "badge-bear"
+            : risk === "ELEVATED" ? "badge-side"
+              : risk === "MODERATE" ? "badge-blue"
+                : risk === "LOW" ? "badge-bull"
+                  : "badge-neutral";
+        const sTr = [s.short_term_trend, s.medium_term_trend, s.long_term_trend]
+          .map((x) => (x ? String(x) : "—"))
+          .join(" / ");
+        return `
+          <tr>
+            <td class="muted">${escapeHtml(fmtTimeBDT(s.created_at))}</td>
+            <td class="num">${escapeHtml(fmtPrice(s.btc_price))}</td>
+            <td class="num"><strong>${escapeHtml(p !== null ? Math.round(p) + "%" : "—")}</strong></td>
+            <td>${risk !== "UNKNOWN" ? `<span class="badge ${riskCls}">${escapeHtml(risk)}</span>` : `<span class="muted">—</span>`}</td>
+            <td>${trendBadge(s.overall_mode)}</td>
+            <td class="muted">${escapeHtml(sTr)}</td>
+            <td class="muted">${escapeHtml(humanizeEnum(s.early_shift, "NONE"))}</td>
+          </tr>
+        `;
+      })
+      .join("")
+  );
 }
 
 function render() {
   const errEl = document.getElementById("errorBanner");
-  if (state.error) {
-    errEl.textContent = `Could not load BTC data: ${state.error}`;
-    errEl.classList.remove("hidden");
-  } else {
-    errEl.classList.add("hidden");
-  }
-  renderHero();
-  renderBreakdown();
-  renderParallel();
-  renderMtfTable();
-  renderEvents();
-  renderSnapshots();
-}
-
-document.getElementById("refreshBtn")?.addEventListener("click", () => fetchAllData());
-
-setInterval(() => {
-  if (state.loading) return;
-  state.countdown -= 1;
-  if (state.countdown <= 0) {
-    fetchAllData();
-  } else {
-    const hb = document.getElementById("heartbeatText");
-    if (hb && state.trend) {
-      hb.textContent = state.error
-        ? `Refresh failed • Retrying in ${state.countdown}s`
-        : `Updated ${fmtRelative(state.trend.updated_at)} • Next refresh in ${state.countdown}s`;
+  if (errEl) {
+    if (state.error) {
+      errEl.textContent = `Could not load BTC data: ${state.error}`;
+      errEl.classList.remove("hidden");
+    } else {
+      errEl.classList.add("hidden");
     }
   }
-}, 1000);
+  [renderHero, renderBreakdown, renderParallel, renderMtfTable, renderEvents, renderSnapshots].forEach((fn) => {
+    try {
+      fn();
+    } catch (err) {
+      console.error(`Render error in ${fn.name}:`, err);
+    }
+  });
+}
 
+function startPolling() {
+  if (refreshTimer) return;
+  refreshTimer = setInterval(() => {
+    if (document.hidden || state.loading) return;
+    state.countdown -= 1;
+    if (state.countdown <= 0) {
+      fetchAllData();
+    } else {
+      updateHeartbeatText();
+    }
+  }, 1000);
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    fetchAllData();
+  }
+});
+
+const refreshBtn = document.getElementById("refreshBtn");
+if (refreshBtn) refreshBtn.addEventListener("click", () => fetchAllData());
+
+startPolling();
 fetchAllData();

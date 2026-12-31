@@ -1,8 +1,7 @@
-# Ignore local notes & large source documents
-*.txt
-*.pdf
+.DS_Store
+/*.pdf
+supabase project url and key.txt
+supabase/.temp/
+node_modules/
 .env
 .env.*
-node_modules/
-.DS_Store
-Thumbs.db
