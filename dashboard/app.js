@@ -133,11 +133,21 @@ async function fetchAllData() {
   }
 }
 
+function setText(id, text) {
+  const el = document.getElementById(id);
+  if (el) el.textContent = text;
+}
+
+function setHtml(id, html) {
+  const el = document.getElementById(id);
+  if (el) el.innerHTML = html;
+}
+
 function renderHero() {
   const t = state.trend;
   const hb = document.getElementById("heartbeatText");
   if (!t) {
-    if (hb) hb.textContent = "No BTC state found";
+    if (hb) hb.textContent = state.error ? "Connection error — retrying…" : "No BTC state found";
     return;
   }
 
@@ -146,20 +156,25 @@ function renderHero() {
   const bd = t.prob_breakdown || {};
 
   if (hb) {
-    hb.textContent = `Updated ${fmtRelative(t.updated_at)} • Next refresh in ${state.countdown}s`;
+    hb.textContent = state.error
+      ? `Refresh failed • Retrying in ${state.countdown}s`
+      : `Updated ${fmtRelative(t.updated_at)} • Next refresh in ${state.countdown}s`;
   }
 
-  document.getElementById("dataStatusPill").textContent =
-    t.data_status === "STALE" ? "DATA STALE" : "LIVE 24/7";
+  setText("dataStatusPill", t.data_status === "STALE" ? "DATA STALE" : "LIVE 24/7");
 
   const riskBadge = document.getElementById("riskBadge");
-  riskBadge.textContent = `${risk} RISK`;
-  riskBadge.className = `risk-badge risk-${risk}`;
+  if (riskBadge) {
+    riskBadge.textContent = `${risk} RISK`;
+    riskBadge.className = `risk-badge risk-${risk}`;
+  }
 
-  document.getElementById("probPctVal").textContent = `${Math.round(pct)}%`;
+  setText("probPctVal", `${Math.round(pct)}%`);
   const fill = document.getElementById("probBarFill");
-  fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  fill.className = `prob-bar-fill risk-${risk}`;
+  if (fill) {
+    fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+    fill.className = `prob-bar-fill risk-${risk}`;
+  }
 
   // Alerts
   const alerts = [];
@@ -183,39 +198,34 @@ function renderHero() {
   } else {
     alerts.push(`<span class="alert-pill">No Strong Defensive Trigger</span>`);
   }
-  document.getElementById("probAlerts").innerHTML = alerts.join("");
+  setHtml("probAlerts", alerts.join(""));
 
   // Telemetry cards
-  document.getElementById("btcPriceVal").textContent = fmtPrice(t.btc_price);
+  setText("btcPriceVal", fmtPrice(t.btc_price));
   const c24 = Number(t.btc_change_24h || 0);
-  document.getElementById("btc24hVal").textContent = `24h: ${fmtPct(c24, 2)}`;
+  setText("btc24hVal", `24h: ${fmtPct(c24, 2)}`);
 
-  document.getElementById("velocityVal").textContent = `${fmtPct(t.drop_1h_pct, 2)} / ${fmtPct(
-    t.drop_4h_pct,
-    2
-  )}`;
-  const fr = t.funding_rate !== null && t.funding_rate !== undefined
+  setText("velocityVal", `${fmtPct(t.drop_1h_pct, 2)} / ${fmtPct(t.drop_4h_pct, 2)}`);
+  const fr = t.funding_rate !== null && t.funding_rate !== undefined && Number.isFinite(Number(t.funding_rate))
     ? `${(Number(t.funding_rate) * 100).toFixed(4)}%`
     : "—";
-  document.getElementById("fundingVal").textContent = `Funding: ${fr}`;
+  setText("fundingVal", `Funding: ${fr}`);
 
-  document.getElementById("horizonRow").innerHTML = [
-    horizonPill("S", t.short_term_trend),
-    horizonPill("M", t.medium_term_trend),
-    horizonPill("L", t.long_term_trend),
-  ].join("");
-  document.getElementById("earlyShiftVal").textContent = `Overall Score: ${fmtNum(
-    t.overall_score,
-    1
-  )} (${t.overall_mode || "—"})`;
-
-  document.getElementById("sessionVal").textContent = String(t.session_name || "OFF_HOURS").replaceAll(
-    "_",
-    " "
+  setHtml(
+    "horizonRow",
+    [
+      horizonPill("S", t.short_term_trend),
+      horizonPill("M", t.medium_term_trend),
+      horizonPill("L", t.long_term_trend),
+    ].join("")
   );
-  document.getElementById("sourceVal").textContent = `Feed: ${String(
-    t.exchange_source || "binance"
-  ).toUpperCase()}${t.is_weekend ? " • Weekend" : ""}`;
+  setText("earlyShiftVal", `Overall Score: ${fmtNum(t.overall_score, 1)} (${t.overall_mode || "—"})`);
+
+  setText("sessionVal", String(t.session_name || "OFF_HOURS").replaceAll("_", " "));
+  setText(
+    "sourceVal",
+    `Feed: ${String(t.exchange_source || "binance").toUpperCase()}${t.is_weekend ? " • Weekend" : ""}`
+  );
 }
 
 function barClass(score, max) {
@@ -476,10 +486,14 @@ function renderParallel() {
   // Stream 2: Live Market Reality
   const tfsObj = latest.tf_trends || {};
   const tfLine = TF_ORDER.map((tf) => {
-    const tr = tfsObj[tf]?.trend || "—";
-    const short = tr === "BULLISH" ? "BULL" : tr === "BEARISH" ? "BEAR" : "SIDE";
+    const tr = tfsObj[tf]?.trend;
+    const short = tr === "BULLISH" ? "BULL" : tr === "BEARISH" ? "BEAR" : tr === "SIDEWAYS" ? "SIDE" : "—";
     return `${tf}:${short}`;
   }).join("  •  ");
+  const hasVol =
+    latest.actual_volatility_pct !== null &&
+    latest.actual_volatility_pct !== undefined &&
+    Number.isFinite(Number(latest.actual_volatility_pct));
 
   liveEl.innerHTML = `
     <div class="kv-item">
@@ -496,7 +510,7 @@ function renderParallel() {
     </div>
     <div class="kv-item">
       <span class="kv-label">Volatility (1h ATR%)</span>
-      <span class="kv-val">${latest.actual_volatility_pct !== null ? fmtNum(latest.actual_volatility_pct, 2) + "%" : "—"}</span>
+      <span class="kv-val">${hasVol ? fmtNum(latest.actual_volatility_pct, 2) + "%" : "—"}</span>
     </div>
     <div class="kv-item">
       <span class="kv-label">Market Structure</span>
@@ -548,7 +562,24 @@ function renderParallel() {
       <div class="acc-label">Avg Lead Time</div>
       <div class="acc-val">${acc.avg_lead_minutes !== null && acc.avg_lead_minutes !== undefined ? acc.avg_lead_minutes + "m" : "—"}</div>
     </div>
+    <div class="acc-card">
+      <div class="acc-label">Avg Divergence</div>
+      <div class="acc-val">${acc.avg_divergence_min !== null && acc.avg_divergence_min !== undefined ? acc.avg_divergence_min + "m" : "—"}</div>
+    </div>
   `;
+
+  // Risk zone accuracy strip
+  const rz = acc.by_risk_level || {};
+  const rzEl = document.getElementById("riskZoneStrip");
+  if (rzEl) {
+    rzEl.innerHTML = ["LOW", "MODERATE", "ELEVATED", "HIGH"]
+      .map((zone) => {
+        const z = rz[zone] || { total: 0, correct: 0 };
+        const pct = z.total > 0 ? `${Math.round((z.correct / z.total) * 100)}% (${z.correct}/${z.total})` : `— (0)`;
+        return `<div class="rz-card"><span class="muted">${zone} Zone</span><strong>${pct}</strong></div>`;
+      })
+      .join("");
+  }
 
   // History table
   tbody.innerHTML = state.parallel
