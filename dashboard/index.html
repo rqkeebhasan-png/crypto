@@ -8,7 +8,7 @@
   <title>BTC Radar — Defensive Risk &amp; Trend Insight</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=4" sizes="any">
   <meta name="theme-color" content="#064c91">
-  <link rel="stylesheet" href="./styles.css?v=7">
+  <link rel="stylesheet" href="./styles.css?v=8">
 </head>
 <body>
   <div class="app">
@@ -115,6 +115,62 @@
             <div class="muted">Loading backtest stats…</div>
           </div>
           <div class="bt-foot" id="btFoot"></div>
+        </div>
+      </section>
+
+      <section class="panel predump-panel" aria-labelledby="predumpHeading">
+        <div class="panel-head">
+          <div>
+            <div class="section-kicker">• LEADING INDICATOR • SEPARATE FROM DEFENSIVE SCORE</div>
+            <h2 id="predumpHeading">PRE-DUMP / OVEREXTENSION RISK (24H WATCH)</h2>
+          </div>
+          <span class="model-tag" id="predumpBarTag">1h Bar: —</span>
+        </div>
+
+        <div class="predump-top">
+          <div class="pd-score-box">
+            <div class="pd-score-label">Pre-Dump Score (0–100)</div>
+            <div class="pd-score-row">
+              <span class="pd-score-val" id="predumpScoreVal">—</span>
+              <span class="badge badge-neutral" id="predumpRiskBadge">—</span>
+            </div>
+            <div class="factor-track pd-track">
+              <div class="factor-fill" id="predumpBarFill" data-w="0"></div>
+            </div>
+            <div class="muted" id="predumpNote">Evaluates closed 1h bars (only proven signals: Vol Climax +45, RSI Div +35, Upper-Wick +20).</div>
+          </div>
+
+          <div class="pd-indicators" id="predumpIndicators">
+            <div class="muted">Loading pre-dump indicators…</div>
+          </div>
+        </div>
+
+        <div class="pd-acc-strip" id="predumpAccStrip">
+          <div class="muted">Loading live 24h out-of-sample stats…</div>
+        </div>
+
+        <div class="scroll-hint">Swipe table horizontally →</div>
+        <div class="table-wrap table-wrap-spaced" role="region" aria-label="Recent pre-dump watch events" tabindex="0">
+          <table class="data-table">
+            <caption class="sr-only">Recent closed 1h BTC bars triggering Pre-Dump risk score of 20 or higher and their evaluated 24-hour drawdowns</caption>
+            <thead>
+              <tr>
+                <th scope="col">1h Bar (BDT)</th>
+                <th scope="col" class="num">Score</th>
+                <th scope="col">Risk</th>
+                <th scope="col">Triggered Signals</th>
+                <th scope="col" class="num">Base Price</th>
+                <th scope="col">24h Outcome</th>
+                <th scope="col" class="num">Max DD 6h</th>
+                <th scope="col" class="num">Max DD 12h</th>
+                <th scope="col" class="num">Max DD 24h</th>
+                <th scope="col" class="num">Ret 24h</th>
+              </tr>
+            </thead>
+            <tbody id="predumpEventsBody">
+              <tr><td colspan="10" class="muted center">Loading pre-dump events…</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -286,6 +342,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=8"></script>
+  <script src="./app.js?v=9"></script>
 </body>
 </html>

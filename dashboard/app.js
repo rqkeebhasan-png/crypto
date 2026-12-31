@@ -14,6 +14,7 @@ const HEADERS = {
 
 const TF_ORDER = ["5m", "15m", "1h", "4h", "1d"];
 const VALID_RISKS = new Set(["LOW", "MODERATE", "ELEVATED", "HIGH"]);
+const VALID_PD_RISKS = new Set(["LOW", "WATCH", "ELEVATED", "HIGH"]);
 const VALID_COMP_STATES = new Set(["ALIGNED", "DIVERGING", "EARLY_WARNING", "LAGGING"]);
 
 const state = {
@@ -23,6 +24,9 @@ const state = {
   snapshots: [],
   parallel: [],
   accuracy: null,
+  predumpState: null,
+  predumpEvents: [],
+  predumpAccuracy: null,
   loading: false,
   error: null,
   lastFetchedMs: null,
@@ -239,6 +243,9 @@ async function fetchAllData() {
     ["btc_trend_snapshots", "/rest/v1/btc_trend_snapshots?select=*&order=created_at.desc.nullslast&limit=24"],
     ["v_btc_parallel_latest", "/rest/v1/v_btc_parallel_latest?select=*&order=snapshot_ts.desc.nullslast&limit=20"],
     ["v_btc_model_accuracy", "/rest/v1/v_btc_model_accuracy?select=*"],
+    ["btc_predump_state", "/rest/v1/btc_predump_state?select=*&id=eq.1"],
+    ["btc_predump_events", "/rest/v1/btc_predump_events?select=*&order=bar_time.desc.nullslast&limit=20"],
+    ["v_btc_predump_accuracy", "/rest/v1/v_btc_predump_accuracy?select=*"],
   ];
 
   const failures = [];
@@ -259,6 +266,9 @@ async function fetchAllData() {
         else if (name === "btc_trend_snapshots") state.snapshots = rows;
         else if (name === "v_btc_parallel_latest") state.parallel = rows;
         else if (name === "v_btc_model_accuracy") state.accuracy = rows[0] || null;
+        else if (name === "btc_predump_state") state.predumpState = rows[0] || null;
+        else if (name === "btc_predump_events") state.predumpEvents = rows;
+        else if (name === "v_btc_predump_accuracy") state.predumpAccuracy = rows[0] || null;
       } else {
         const msg = res.reason?.name === "AbortError"
           ? `${name} timed out`
@@ -798,6 +808,162 @@ function renderSnapshots() {
   );
 }
 
+function pdRiskBadge(riskRaw) {
+  const r = riskRaw ? String(riskRaw).toUpperCase().trim() : "LOW";
+  const safe = VALID_PD_RISKS.has(r) ? r : "LOW";
+  const cls =
+    safe === "HIGH" ? "badge-bear"
+      : safe === "ELEVATED" ? "badge-side"
+        : safe === "WATCH" ? "badge-blue"
+          : "badge-bull";
+  return { label: safe, cls };
+}
+
+function renderPredump() {
+  const ps = state.predumpState;
+  const pa = state.predumpAccuracy || {};
+
+  setHtml(
+    "predumpAccStrip",
+    `
+      <div class="acc-card">
+        <div class="acc-label">Live Evaluated (24h)</div>
+        <div class="acc-val">${escapeHtml(fmtInt(pa.evaluated_count, "0"))}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Pending (24h)</div>
+        <div class="acc-val">${escapeHtml(fmtInt(pa.pending_count, "0"))}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Live -3% Precision</div>
+        <div class="acc-val">${escapeHtml(fmtNum(pa.precision_3pct_24h, 1, "%"))}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Avg 24h Max DD</div>
+        <div class="acc-val">${escapeHtml(fmtPct(pa.avg_dd_24h, 2))}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">41d Backtest ≥45</div>
+        <div class="acc-val">60.7%</div>
+      </div>
+    `
+  );
+
+  if (!ps) {
+    setText("predumpBarTag", "1h Bar: —");
+    setText("predumpScoreVal", "—");
+    const rb = document.getElementById("predumpRiskBadge");
+    if (rb) { rb.textContent = "—"; rb.className = "badge badge-neutral"; }
+    setHtml("predumpIndicators", `<div class="muted">Pre-dump state unavailable.</div>`);
+    setHtml("predumpEventsBody", `<tr><td colspan="10" class="muted center">No pre-dump events yet.</td></tr>`);
+    return;
+  }
+
+  const scoreNum = toFiniteNum(ps.pre_dump_score);
+  const clamped = scoreNum !== null ? Math.max(0, Math.min(100, scoreNum)) : 0;
+  const rbMeta = pdRiskBadge(ps.risk_level);
+  const det = ps.details && typeof ps.details === "object" ? ps.details : {};
+
+  setText("predumpBarTag", `1h Bar: ${fmtTimeBDT(ps.last_1h_bar_time)} (${ps.model_version || "v1.0-predump"})`);
+  setText("predumpScoreVal", scoreNum !== null ? String(Math.round(clamped)) : "—");
+  const rb = document.getElementById("predumpRiskBadge");
+  if (rb) {
+    rb.textContent = rbMeta.label;
+    rb.className = `badge ${rbMeta.cls}`;
+  }
+  const fill = document.getElementById("predumpBarFill");
+  if (fill) {
+    fill.className = `factor-fill ${clamped >= 55 ? "high" : clamped >= 35 ? "elev" : "low"}`;
+    fill.style.width = `${clamped}%`;
+  }
+
+  const inds = [
+    {
+      name: "Volume Climax",
+      pts: "+45",
+      active: ps.vol_climax === true,
+      meta: `RVOL ${fmtNum(det.rvol_20, 2, "x")} • RSI ${fmtNum(det.wilder_rsi_14, 1)}`,
+      ref: "Backtest: 59.3% (-3% 24h)",
+    },
+    {
+      name: "RSI Bearish Div",
+      pts: "+35",
+      active: ps.rsi_bear_div === true,
+      meta: `RSI ${fmtNum(det.wilder_rsi_14, 1)} vs ${fmtNum(det.div_prior_rsi, 1)} (hi ${fmtPrice(det.div_prior_high)})`,
+      ref: "Backtest: 2.8h avg lead",
+    },
+    {
+      name: "Upper-Wick Rej",
+      pts: "+20",
+      active: ps.upper_wick_rej === true,
+      meta: `Wick ${fmtNum(det.upper_wick_pct, 1, "%")} • Close pos ${fmtNum(det.close_pos_pct, 1, "%")}`,
+      ref: "Backtest: 2.0h avg lead",
+    },
+  ];
+
+  setHtml(
+    "predumpIndicators",
+    inds
+      .map(
+        (it) => `
+          <div class="pd-ind-card${it.active ? " active" : ""}">
+            <div class="pd-ind-head">
+              <span class="pd-ind-name">${escapeHtml(it.name)}</span>
+              <span class="pd-ind-pts">${it.active ? `ACTIVE (${escapeHtml(it.pts)})` : `OFF (${escapeHtml(it.pts)})`}</span>
+            </div>
+            <div class="pd-ind-meta">${escapeHtml(it.meta)}</div>
+            <div class="muted">${escapeHtml(it.ref)}</div>
+          </div>
+        `
+      )
+      .join("")
+  );
+
+  if (!state.predumpEvents.length) {
+    setHtml(
+      "predumpEventsBody",
+      `<tr><td colspan="10" class="muted center">No closed 1h bars have scored ≥ 20 since deployment (forward-only tracking).</td></tr>`
+    );
+    return;
+  }
+
+  setHtml(
+    "predumpEventsBody",
+    state.predumpEvents
+      .map((ev) => {
+        const m = pdRiskBadge(ev.risk_level);
+        const tags = [
+          ev.vol_climax ? "Vol" : null,
+          ev.rsi_bear_div ? "Div" : null,
+          ev.upper_wick_rej ? "Wick" : null,
+        ].filter(Boolean).join(" + ") || "—";
+        const outCell =
+          ev.outcome_status === "EVALUATED"
+            ? ev.hit_3pct_drop_24h === true
+              ? `<span class="badge badge-bear">DROP ≥3%</span>`
+              : `<span class="badge badge-bull">NO -3%</span>`
+            : ev.outcome_status === "UNAVAILABLE"
+              ? `<span class="badge badge-neutral">UNAVAILABLE</span>`
+              : `<span class="badge badge-blue">PENDING</span>`;
+        return `
+          <tr>
+            <td class="muted">${escapeHtml(fmtTimeBDT(ev.bar_time))}</td>
+            <td class="num"><strong>${escapeHtml(fmtInt(ev.pre_dump_score, "—"))}</strong></td>
+            <td><span class="badge ${m.cls}">${escapeHtml(m.label)}</span></td>
+            <td class="muted">${escapeHtml(tags)}</td>
+            <td class="num">${escapeHtml(fmtPrice(ev.base_btc_price))}</td>
+            <td>${outCell}</td>
+            <td class="num">${pctSpan(ev.max_dd_6h_pct)}</td>
+            <td class="num">${pctSpan(ev.max_dd_12h_pct)}</td>
+            <td class="num">${pctSpan(ev.max_dd_24h_pct)}</td>
+            <td class="num">${pctSpan(ev.ret_24h_pct)}</td>
+          </tr>
+        `;
+      })
+      .join("")
+  );
+}
+
 function render() {
   const errEl = document.getElementById("errorBanner");
   if (errEl) {
@@ -808,7 +974,7 @@ function render() {
       errEl.classList.add("hidden");
     }
   }
-  [renderHero, renderBreakdown, renderParallel, renderMtfTable, renderEvents, renderSnapshots].forEach((fn) => {
+  [renderHero, renderBreakdown, renderPredump, renderParallel, renderMtfTable, renderEvents, renderSnapshots].forEach((fn) => {
     try {
       fn();
     } catch (err) {

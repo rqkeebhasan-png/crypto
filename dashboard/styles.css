@@ -935,13 +935,132 @@ html, body {
   margin-top: 2px;
 }
 
+/* Pre-Dump / Overextension Risk */
+.predump-panel {
+  border-top: 4px solid #d97706;
+}
+
+.predump-top {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 14px;
+  margin-bottom: 12px;
+  align-items: stretch;
+}
+
+.predump-top > *,
+.pd-indicators > *,
+.pd-acc-strip > * {
+  min-width: 0;
+}
+
+.pd-score-box {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pd-score-label {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  font-weight: 700;
+}
+
+.pd-score-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pd-score-val {
+  font-size: 38px;
+  font-weight: 900;
+  line-height: 1;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.pd-track {
+  margin-bottom: 2px;
+}
+
+.pd-indicators {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.pd-ind-card {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.pd-ind-card.active {
+  background: var(--rose-bg);
+  border-color: rgba(190, 18, 60, 0.45);
+}
+
+.pd-ind-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.pd-ind-name {
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.pd-ind-pts {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.pd-ind-card.active .pd-ind-pts {
+  color: var(--rose);
+}
+
+.pd-ind-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.pd-acc-strip {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 10px;
+}
+
 @media (max-width: 1120px) {
   .hero-grid,
   .two-col,
-  .parallel-grid {
+  .parallel-grid,
+  .predump-top {
     grid-template-columns: 1fr;
   }
-  .acc-strip {
+  .acc-strip,
+  .pd-acc-strip {
     grid-template-columns: repeat(3, 1fr);
   }
   .rz-strip {
@@ -965,10 +1084,12 @@ html, body {
   .tele-grid,
   .bt-grid,
   .stream-kv,
-  .rz-strip {
+  .rz-strip,
+  .pd-indicators {
     grid-template-columns: 1fr;
   }
-  .acc-strip {
+  .acc-strip,
+  .pd-acc-strip {
     grid-template-columns: repeat(2, 1fr);
   }
   .prob-value {
