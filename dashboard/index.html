@@ -3,293 +3,221 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>24/7 Automated Crypto Signal Terminal</title>
-  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=2" />
-  <link rel="shortcut icon" type="image/svg+xml" href="./favicon.svg?v=2" />
-  <link rel="apple-touch-icon" href="./favicon.svg?v=2" />
-  <meta name="theme-color" content="#0b1220" />
-  <link rel="stylesheet" href="./styles.css?v=4" />
+  <title>BTC Radar — Defensive Probability &amp; Trend Insight</title>
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=3" />
+  <link rel="shortcut icon" type="image/svg+xml" href="./favicon.svg?v=3" />
+  <meta name="theme-color" content="#064c91" />
+  <link rel="stylesheet" href="./styles.css?v=5" />
 </head>
 <body>
   <div class="app">
-    <!-- Sky-Blue Hero Section (inspired by clean modern Bento SaaS aesthetic) -->
+    <!-- Sky-Blue Hero Section -->
     <div class="hero-shell">
       <header class="topbar">
         <div class="brand">
           <div class="brand-mark">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="22 7 13.5 15.5 8.5 10.5 2 17" />
-              <polyline points="16 7 22 7 22 13" />
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 7v5l3 2" />
             </svg>
           </div>
-          <span class="brand-title">SignalPulse</span>
-          <button class="brand-menu-btn" type="button" aria-label="Menu">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="4" y1="7" x2="20" y2="7" />
-              <line x1="4" y1="12" x2="20" y2="12" />
-              <line x1="4" y1="17" x2="20" y2="17" />
-            </svg>
-          </button>
+          <span class="brand-title">BTC Radar</span>
+          <span class="brand-sub">Pure Insight • No Signals</span>
         </div>
 
-        <nav class="hero-nav" aria-label="Quick actions">
-          <button class="nav-link" id="notifyBtn" type="button">Enable Alerts</button>
-          <button class="nav-link" id="openGuideBtn" type="button">Strategy Guide</button>
-          <button class="nav-link" id="exportCsvBtn" type="button">Export CSV</button>
-        </nav>
-
         <div class="topbar-actions">
-          <button class="btn btn-refresh" id="refreshBtn" type="button" aria-label="Refresh dashboard data">
-            <span class="refresh-label">Refresh</span>
-            <span class="refresh-circle" aria-hidden="true">
-              <svg class="refresh-icon" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                <polyline points="21 3 21 9 15 9" />
-              </svg>
-            </span>
+          <div class="heartbeat-chip" id="heartbeatText">Connecting to Supabase…</div>
+          <button class="btn btn-refresh" id="refreshBtn" type="button" aria-label="Refresh BTC data">
+            <span>Refresh</span>
           </button>
         </div>
       </header>
 
-      <div class="hero-body">
-        <div class="hero-pill">
-          <span class="pulse-dot"></span>
-          <span>24/7 Cloud Automation</span>
+      <div class="hero-grid">
+        <!-- Probability Gauge Card -->
+        <div class="prob-hero-card" id="probHeroCard">
+          <div class="prob-meta-row">
+            <span class="hero-pill">
+              <span class="pulse-dot"></span>
+              <span id="dataStatusPill">LIVE 24/7</span>
+            </span>
+            <span class="risk-badge" id="riskBadge">—</span>
+          </div>
+          <div class="prob-label">BTC Defensive Probability (Next 12h)</div>
+          <div class="prob-value-row">
+            <div class="prob-value" id="probPctVal">—%</div>
+            <div class="prob-bar-wrap">
+              <div class="prob-bar-track">
+                <div class="prob-bar-fill" id="probBarFill" style="width: 0%;"></div>
+              </div>
+              <div class="prob-scale">
+                <span>0% Low</span>
+                <span>25% Mod</span>
+                <span>50% Elev</span>
+                <span>70% High</span>
+                <span>100%</span>
+              </div>
+            </div>
+          </div>
+          <div class="prob-alerts" id="probAlerts"></div>
         </div>
-        <h1>Smart Crypto Signals<br /><span class="hero-thin">on Autopilot</span></h1>
-        <p class="hero-sub">Autonomous Spot-Only monitoring across Binance USDT pairs — CRT Scalp, Session FVG, Daily Fib+FVG &amp; Pump Intelligence.</p>
-        <div class="hero-heartbeat">
-          <div class="heartbeat-chip" id="heartbeatText">Connecting to Supabase…</div>
-        </div>
-      </div>
 
-      <!-- Market Telemetry Strip inside Hero Glass Cards -->
-      <section class="telemetry">
-        <div class="tele-card">
-          <span class="tele-label">BTC Live Price</span>
-          <div class="tele-value" id="btcPriceVal">—</div>
+        <!-- BTC Price & Live Telemetry -->
+        <div class="tele-grid">
+          <div class="tele-card tele-price">
+            <span class="tele-label">BTC Live Price</span>
+            <div class="tele-value" id="btcPriceVal">—</div>
+            <div class="tele-sub" id="btc24hVal">24h: —</div>
+          </div>
+          <div class="tele-card">
+            <span class="tele-label">1H / 4H Velocity</span>
+            <div class="tele-value tele-sm" id="velocityVal">—</div>
+            <div class="tele-sub" id="fundingVal">Funding: —</div>
+          </div>
+          <div class="tele-card">
+            <span class="tele-label">Trend Horizon</span>
+            <div class="horizon-row" id="horizonRow">—</div>
+            <div class="tele-sub" id="earlyShiftVal">Shift: —</div>
+          </div>
+          <div class="tele-card">
+            <span class="tele-label">Session (BDT)</span>
+            <div class="tele-value tele-sm" id="sessionVal">—</div>
+            <div class="tele-sub" id="sourceVal">Source: —</div>
+          </div>
         </div>
-        <div class="tele-card">
-          <span class="tele-label">Market Mode</span>
-          <div class="tele-value" id="marketModeVal">—</div>
-        </div>
-        <div class="tele-card tele-wide">
-          <span class="tele-label">BTC Multi-Timeframe Trend (1M → 15m)</span>
-          <div class="mtf-pills" id="btcMtfVal">—</div>
-        </div>
-        <div class="tele-card">
-          <span class="tele-label">Session Timing (BDT)</span>
-          <div class="tele-value" id="sessionVal">—</div>
-        </div>
-        <div class="tele-card">
-          <span class="tele-label">Spot Universe</span>
-          <div class="tele-value" id="universeVal">—</div>
-        </div>
-      </section>
-    </div>
-
-    <div id="errorBanner" class="badge badge-rose hidden" style="width:100%;padding:12px 16px;border-radius:14px;margin-bottom:16px;"></div>
-    <div id="toastBanner" class="toast-banner hidden" role="status" aria-live="polite"></div>
-
-    <!-- Bento Performance KPI Section -->
-    <section class="section-intro">
-      <div class="section-kicker">• LIVE PERFORMANCE</div>
-      <h2 class="section-heading">Real-time signal tracking<br />built to be <span class="hl-blue">smarter</span> <span class="muted-word">and</span> <span class="hl-lime">adaptive</span></h2>
-    </section>
-
-    <section class="kpi-grid">
-      <div class="kpi-card kpi-blue">
-        <span class="kpi-label">Active Signals</span>
-        <span class="kpi-value" id="kpiActive">0</span>
-        <span class="kpi-sub" id="kpiActiveSub">Live sum: 0.00%</span>
-      </div>
-      <div class="kpi-card kpi-light">
-        <span class="kpi-label">Success Rate</span>
-        <span class="kpi-value" id="kpiWinRate">0.0%</span>
-        <span class="kpi-sub" id="kpiWinSub">0 wins vs 0 losses</span>
-      </div>
-      <div class="kpi-card kpi-lime">
-        <span class="kpi-label">Completed Signals</span>
-        <span class="kpi-value" id="kpiCompleted">0</span>
-        <span class="kpi-sub" id="kpiCompletedSub">0 TP • 0 SL • 0 Exp</span>
-      </div>
-      <div class="kpi-card kpi-dark">
-        <span class="kpi-label">Cumulative P&amp;L</span>
-        <span class="kpi-value" id="kpiCumPnl">+0.00%</span>
-        <span class="kpi-sub" id="kpiAvgPnl">Avg per trade: 0.00%</span>
-      </div>
-      <div class="kpi-card kpi-light kpi-pf">
-        <span class="kpi-label">Profit Factor</span>
-        <span class="kpi-value" id="kpiPf">0.00</span>
-        <span class="kpi-sub" id="kpiRr">Avg R:R 0.00:1</span>
-      </div>
-    </section>
-
-    <!-- Navigation & Filters -->
-    <div class="tabs-bar">
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="active">Active Signals <span class="tab-count" id="tabActiveCount">0</span></button>
-        <button class="tab-btn" data-tab="history">Completed History <span class="tab-count" id="tabHistoryCount">0</span></button>
-        <button class="tab-btn" data-tab="analytics">Analytics</button>
-        <button class="tab-btn" data-tab="screener">Live Screener <span class="tab-count" id="tabScreenerCount">0</span></button>
-        <button class="tab-btn" data-tab="logs">24/7 Scan Logs</button>
-      </div>
-
-      <div class="controls">
-        <label class="size-box" title="Simulate USD P&amp;L per signal">
-          <span>Sim $</span>
-          <input type="number" id="simSizeInput" value="100" min="1" step="10" />
-        </label>
-        <select class="select" id="strategyFilter">
-          <option value="ALL">All Strategies</option>
-          <option value="CRT_SCALP">CRT Scalp</option>
-          <option value="SESSION_FVG">Session FVG</option>
-          <option value="SWING_FIB_FVG">Swing Fib+FVG</option>
-          <option value="PUMP_INTEL">Pump Intel</option>
-        </select>
-        <select class="select" id="outcomeFilter">
-          <option value="ALL">All Outcomes</option>
-          <option value="TP_HIT">TP Hit</option>
-          <option value="SL_HIT">SL Hit</option>
-          <option value="EXPIRED">Expired</option>
-        </select>
-        <button class="btn btn-close-all" id="closeAllBtn" type="button" title="Close all active signals as EXPIRED at current market prices">Close All</button>
       </div>
     </div>
 
-    <!-- Active Signals Panel -->
-    <section id="panel-active">
-      <div class="signal-grid" id="activeGrid"></div>
-    </section>
+    <div id="errorBanner" class="error-banner hidden"></div>
 
-    <!-- Completed History Panel -->
-    <section id="panel-history" class="hidden">
+    <!-- Factor Breakdown + Backtest Reality Check -->
+    <section class="two-col">
       <div class="panel">
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>Coin</th>
-                <th>Strategy</th>
-                <th>Outcome</th>
-                <th>Entry</th>
-                <th>Take Profit</th>
-                <th>Stop Loss</th>
-                <th>Exit Price</th>
-                <th>Final P&amp;L</th>
-                <th>Highest Profit</th>
-                <th>Duration</th>
-                <th>Closed At</th>
-              </tr>
-            </thead>
-            <tbody id="historyBody"></tbody>
-          </table>
+        <div class="panel-head">
+          <div>
+            <div class="section-kicker">• MODEL BREAKDOWN</div>
+            <h2>Why is the probability at <span id="breakdownPctInline">—%</span>?</h2>
+          </div>
+          <span class="model-tag" id="modelVersionTag">v1.0-prob</span>
         </div>
+        <div class="factors-list" id="factorsList">
+          <div class="muted">Loading factor breakdown…</div>
+        </div>
+      </div>
+
+      <div class="panel panel-dark">
+        <div class="panel-head">
+          <div>
+            <div class="section-kicker kicker-lime">• BACKTEST REALITY CHECK (1H)</div>
+            <h2>When score is in <span id="btBucketLabel" class="hl-lime">—</span></h2>
+          </div>
+        </div>
+        <p class="panel-desc">
+          Calibrated against historical closed <code>1h</code> BTC candles stored in Supabase.
+        </p>
+        <div class="bt-grid" id="btGrid">
+          <div class="muted">Loading backtest stats…</div>
+        </div>
+        <div class="bt-foot" id="btFoot"></div>
       </div>
     </section>
 
-    <!-- Analytics Panel -->
-    <section id="panel-analytics" class="hidden">
-      <div class="analytics-grid">
-        <div class="chart-card">
-          <h3>Cumulative P&amp;L Equity Curve</h3>
-          <p>Sum of realized percentage returns across all closed signals (TP Hit, SL Hit, Expired).</p>
-          <div id="equityChart"></div>
+    <!-- Multi-Timeframe Health Matrix -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="section-kicker">• MULTI-TIMEFRAME TELEMETRY</div>
+          <h2>Live BTC Indicators (5m → 1d)</h2>
         </div>
-        <div class="chart-card">
-          <h3>Performance by Strategy</h3>
-          <p>Win rate and realized return grouped by automated PDF strategy model.</p>
-          <div id="strategyBreakdown"></div>
-        </div>
+        <span class="muted" id="mtfUpdatedText">Updated: —</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>TF</th>
+              <th>Trend</th>
+              <th>Structure</th>
+              <th>Momentum</th>
+              <th class="num">RSI-14</th>
+              <th class="num">ADX-14</th>
+              <th class="num">+DI / -DI</th>
+              <th class="num">ROC-10</th>
+              <th class="num">RVOL</th>
+              <th class="num">Last Candle (BDT)</th>
+            </tr>
+          </thead>
+          <tbody id="mtfTableBody">
+            <tr><td colspan="10" class="muted center">Loading timeframe metrics…</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
-    <!-- Live Screener Panel -->
-    <section id="panel-screener" class="hidden">
-      <div class="panel">
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Pair</th>
-                <th>Last Price</th>
-                <th>24h Change</th>
-                <th>24h Volatility</th>
-                <th>24h Volume (USD)</th>
-                <th>Funding Rate</th>
-                <th>Last Deep Scan</th>
-              </tr>
-            </thead>
-            <tbody id="screenerBody"></tbody>
-          </table>
+    <!-- Regime Shift Events -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="section-kicker">• REGIME EVENTS &amp; OUTCOMES</div>
+          <h2>Recent BTC Trend Shifts</h2>
         </div>
+        <span class="muted">Auto-evaluated after 15m / 30m / 1h / 4h / 24h</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Time (BDT)</th>
+              <th>Shift</th>
+              <th class="num">BTC Price</th>
+              <th class="num">Pre 1h</th>
+              <th class="num">Post 15m</th>
+              <th class="num">Post 1h</th>
+              <th class="num">Post 4h</th>
+              <th class="num">Post 24h</th>
+              <th>Summary</th>
+            </tr>
+          </thead>
+          <tbody id="eventsTableBody">
+            <tr><td colspan="9" class="muted center">Loading regime events…</td></tr>
+          </tbody>
+        </table>
       </div>
     </section>
 
-    <!-- Scan Logs Panel -->
-    <section id="panel-logs" class="hidden">
-      <div class="panel">
-        <div class="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>Timestamp</th>
-                <th>Mode</th>
-                <th>Status</th>
-                <th>Coins Scanned</th>
-                <th>Signals Created</th>
-                <th>Active Updated</th>
-                <th>TP / SL / Exp</th>
-                <th>Duration</th>
-              </tr>
-            </thead>
-            <tbody id="logsBody"></tbody>
-          </table>
+    <!-- Recent Hourly Snapshots -->
+    <section class="panel">
+      <div class="panel-head">
+        <div>
+          <div class="section-kicker">• SNAPSHOT HISTORY</div>
+          <h2>Recent BTC Probability &amp; Trend Snapshots</h2>
         </div>
       </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Time (BDT)</th>
+              <th class="num">BTC Price</th>
+              <th class="num">Defensive %</th>
+              <th>Risk</th>
+              <th>Mode</th>
+              <th>Short / Med / Long</th>
+              <th>Early Shift</th>
+            </tr>
+          </thead>
+          <tbody id="snapshotsTableBody">
+            <tr><td colspan="7" class="muted center">Loading snapshots…</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
+
+    <footer class="footer">
+      BTC Radar — Automated read-only market intelligence powered by Supabase Postgres 17 (<code>pg_cron</code> + <code>pg_net</code>). No trading signals are generated. Not financial advice.
+    </footer>
   </div>
 
-  <!-- Strategy Guide Modal -->
-  <div class="modal-backdrop" id="guideModal">
-    <div class="modal">
-      <div class="modal-head">
-        <h3>Automated Strategy Guide</h3>
-        <button class="btn" id="closeGuideBtn">Close ✕</button>
-      </div>
-      <div class="guide-section">
-        <h4>1. 24/7 Cloud Automation (No PC Required)</h4>
-        <p>Powered directly inside Supabase Postgres 17 using <code>pg_cron</code> + <code>pg_net</code> calling Binance Spot &amp; Futures public market data.</p>
-        <ul>
-          <li><strong>Every 1 minute:</strong> Updates 700+ live USDT spot prices, runs <strong>wick-accurate 1m candle TP/SL checks</strong> on every active signal, and rotates deep <code>15m / 1h / 4h / 1d</code> candle analysis across <strong>18 least-recently-scanned eligible coins</strong> (full pool covered every ~3–4 min).</li>
-          <li><strong>Every 5 minutes:</strong> Refreshes Binance futures funding rates and BTC multi-timeframe trends (<code>1M, 1w, 1d, 4h, 1h, 15m</code>).</li>
-          <li><strong>Quality Guards:</strong> Strict unmitigated FVG validation, <code>4H</code> trend &amp; Fib confluence, <code>RSI-14</code> overbought filter, 24h cooldown after SL hits, and 3-minute stale-price protection.</li>
-        </ul>
-      </div>
-      <div class="guide-section">
-        <h4>2. Strategy A — CRT Scalp (Candle Range Theory)</h4>
-        <p>Detects Sell-Side Liquidity sweeps below prior range lows followed by reclaim inside the range, confirmed with Market Structure Shift (displacement) and optional FVG / Fib discount.</p>
-      </div>
-      <div class="guide-section">
-        <h4>3. Strategy B — Session-Based FVG + Fibonacci Retracement</h4>
-        <p>Looks for bullish 3-candle Fair Value Gaps (imbalance) inside the 0.50–0.75 Fibonacci discount zone, targeting the prior swing high with tight SL below the FVG/swing low.</p>
-      </div>
-      <div class="guide-section">
-        <h4>4. Strategy C — Daily Screener + Fib + Imbalance (Swing)</h4>
-        <p>Daily timeframe scan combining confirmed swing high/low retracement into discount (&ge;0.50 Fib) with an active Daily bullish FVG for larger R:R swing moves.</p>
-      </div>
-      <div class="guide-section">
-        <h4>5. Strategy P — Pump Intelligence Scanner</h4>
-        <p>Scores liquid volatile Spot pairs using volume surge ratios, BTC alignment, and structure. Funding rate is shown for context only (not scored). Signals scoring &ge;75 are marked <strong>PRO</strong>.</p>
-      </div>
-      <div class="guide-section">
-        <h4>6. Risk Management &amp; Spot-Only Rule</h4>
-        <p>All signals are <strong>Spot LONG only</strong> (matching the PDF guidance). Every signal enforces a minimum Risk:Reward ratio (&ge;1.4:1), caps Stop-Loss width (&le;3%), avoids duplicate active coins, and calculates a recommended position size % based on fixed portfolio risk (2%).</p>
-      </div>
-    </div>
-  </div>
-
-  <script src="./app.js?v=9"></script>
+  <script src="./app.js?v=5"></script>
 </body>
 </html>
