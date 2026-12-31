@@ -325,9 +325,9 @@ function renderBreakdown() {
   // Backtest stats panel
   const bt = bd.backtest_1h_stats;
   if (bt) {
-    document.getElementById("btBucketLabel").textContent = `${bt.bucket}%`;
+    setText("btBucketLabel", `${bt.bucket}%`);
     const avgRet = Number(bt.avg_ret_12h || 0);
-    document.getElementById("btGrid").innerHTML = `
+    setHtml("btGrid", `
       <div class="bt-card">
         <div class="bt-label">Chance of -1.5%+ Drop (12h)</div>
         <div class="bt-value neg">${fmtNum(bt.prob_drop_1_5pct_12h, 1)}%</div>
@@ -344,10 +344,15 @@ function renderBreakdown() {
         <div class="bt-label">Avg 12h Return</div>
         <div class="bt-value ${avgRet >= 0 ? "pos" : "neg"}">${fmtPct(avgRet, 2)}</div>
       </div>
-    `;
-    document.getElementById("btFoot").textContent =
+    `);
+    setText("btFoot",
       `Based on ${bt.bars_tested} historical closed 1h BTC candles in the ${bt.bucket}% zone ` +
-      `(Chance of -2.5%+ drop in 12h: ${fmtNum(bt.prob_drop_2_5pct_12h, 1)}%).`;
+      `(Chance of -2.5%+ drop in 12h: ${fmtNum(bt.prob_drop_2_5pct_12h, 1)}%).`
+    );
+  } else {
+    setText("btBucketLabel", "—");
+    setHtml("btGrid", `<div class="muted">Backtest stats unavailable.</div>`);
+    setText("btFoot", "");
   }
 }
 
@@ -636,7 +641,9 @@ setInterval(() => {
   } else {
     const hb = document.getElementById("heartbeatText");
     if (hb && state.trend) {
-      hb.textContent = `Updated ${fmtRelative(state.trend.updated_at)} • Next refresh in ${state.countdown}s`;
+      hb.textContent = state.error
+        ? `Refresh failed • Retrying in ${state.countdown}s`
+        : `Updated ${fmtRelative(state.trend.updated_at)} • Next refresh in ${state.countdown}s`;
     }
   }
 }, 1000);
