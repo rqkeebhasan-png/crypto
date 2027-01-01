@@ -8,7 +8,7 @@
   <title>BTC Radar — Defensive Risk &amp; Trend Insight</title>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg?v=4" sizes="any">
   <meta name="theme-color" content="#064c91">
-  <link rel="stylesheet" href="./styles.css?v=8">
+  <link rel="stylesheet" href="./styles.css?v=9">
 </head>
 <body>
   <div class="app">
@@ -104,12 +104,12 @@
         <div class="panel panel-dark">
           <div class="panel-head">
             <div>
-              <div class="section-kicker kicker-lime">• BACKTEST REALITY CHECK (1H PROXY)</div>
+              <div class="section-kicker kicker-lime">• BACKTEST REALITY CHECK (1H+VEL PROXY • REGIME-DEPENDENT)</div>
               <h2>When score is in <span id="btBucketLabel" class="hl-lime">—</span></h2>
             </div>
           </div>
           <p class="panel-desc">
-            Calibrated on closed <code>1h</code> BTC candles using Wilder <code>RMA-14</code> indicators.
+            Reproducible <code>1h+vel (/41)</code> Wilder <code>RMA-14</code> proxy on closed <code>1h</code> BTC candles. Excludes <code>5m/15m/4h/1d/funding</code>; effective in <code>BEAR</code> trends, inverted in <code>BULL</code> rallies.
           </p>
           <div class="bt-grid" id="btGrid">
             <div class="muted">Loading backtest stats…</div>
@@ -121,7 +121,7 @@
       <section class="panel predump-panel" aria-labelledby="predumpHeading">
         <div class="panel-head">
           <div>
-            <div class="section-kicker">• LEADING INDICATOR • SEPARATE FROM DEFENSIVE SCORE</div>
+            <div class="section-kicker">• EXPERIMENTAL • LOCAL-TOP / OVEREXTENSION ONLY • SEPARATE FROM DEFENSIVE SCORE</div>
             <h2 id="predumpHeading">PRE-DUMP / OVEREXTENSION RISK (24H WATCH)</h2>
           </div>
           <span class="model-tag" id="predumpBarTag">1h Bar: —</span>
@@ -137,7 +137,7 @@
             <div class="factor-track pd-track">
               <div class="factor-fill" id="predumpBarFill" data-w="0"></div>
             </div>
-            <div class="muted" id="predumpNote">Evaluates closed 1h bars (only proven signals: Vol Climax +45, RSI Div +35, Upper-Wick +20).</div>
+            <div class="muted" id="predumpNote">Evaluates finalized closed 1h bars after :05/:06 ingestion (Vol Climax +45, RSI Div +35, Upper-Wick +20). Blind to bearish continuation crashes.</div>
           </div>
 
           <div class="pd-indicators" id="predumpIndicators">
@@ -148,6 +148,7 @@
         <div class="pd-acc-strip" id="predumpAccStrip">
           <div class="muted">Loading live 24h out-of-sample stats…</div>
         </div>
+        <div class="bt-inline-note muted" id="predumpBacktestNote">Loading DB-derived pre-live backtest reference…</div>
 
         <div class="scroll-hint">Swipe table horizontally →</div>
         <div class="table-wrap table-wrap-spaced" role="region" aria-label="Recent pre-dump watch events" tabindex="0">
@@ -213,7 +214,11 @@
           <div class="muted">Loading historical 12h accuracy…</div>
         </div>
 
+        <div class="acc-meta-line muted" id="accuracyMetaLine"></div>
+
         <div class="rz-strip" id="riskZoneStrip"></div>
+
+        <div class="rz-strip comp-strip" id="compStateStrip"></div>
 
         <div class="scroll-hint">Swipe table horizontally →</div>
         <div class="table-wrap table-wrap-spaced" role="region" aria-label="Parallel comparison history" tabindex="0">
@@ -342,6 +347,6 @@
     </footer>
   </div>
 
-  <script src="./app.js?v=9"></script>
+  <script src="./app.js?v=10"></script>
 </body>
 </html>

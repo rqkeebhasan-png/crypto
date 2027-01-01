@@ -6,6 +6,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_DRKj7sROCk9fXsgULRlhDw_FvvReMob
 const REFRESH_INTERVAL_SEC = 15;
 const REQUEST_TIMEOUT_MS = 10000;
 const STALE_CLIENT_MS = 5 * 60 * 1000;
+const STALE_1H_BAR_MS = 135 * 60 * 1000;
 
 // Send sb_publishable_ key ONLY in apikey header (not as Bearer JWT) and omit Content-Type on GET
 const HEADERS = {
@@ -514,41 +515,102 @@ function renderBreakdown() {
   }
 }
 
+function fmtAccuracyStatus(status) {
+  const s = String(status || "INSUFFICIENT_DATA").toUpperCase();
+  if (s === "OK") return { label: "Sufficient Sample", cls: "badge-bull" };
+  if (s === "PRELIMINARY") return { label: "Preliminary", cls: "badge-blue" };
+  return { label: "Insufficient Data", cls: "badge-side" };
+}
+
 function renderAccuracyStrip() {
   const acc = state.accuracy || {};
-  const leadStr = fmtNum(acc.avg_lead_minutes, 0, "m");
-  const divStr = fmtNum(acc.avg_divergence_min, 0, "m");
-  const dirAcc = fmtNum(acc.direction_accuracy_pct, 1, "%");
-  const ewRate = fmtNum(acc.ew_hit_rate_pct, 1, "%");
+  const statusMeta = fmtAccuracyStatus(acc.accuracy_status);
+  const indepEval = toFiniteNum(acc.indep_evaluated_count) ?? 0;
+  const indepOk = toFiniteNum(acc.indep_correct_count) ?? 0;
+  const indepBad = toFiniteNum(acc.indep_wrong_count) ?? 0;
+  const minIndep = toFiniteNum(acc.min_indep_sample) ?? 10;
+  const epEval = toFiniteNum(acc.episode_evaluated_count) ?? 0;
+  const epTot = toFiniteNum(acc.episode_total_count) ?? 0;
+  const epOk = toFiniteNum(acc.episode_correct_count) ?? 0;
+  const epBad = toFiniteNum(acc.episode_wrong_count) ?? 0;
+  const ewEff = toFiniteNum(acc.ew_effective_count) ?? 0;
+  const ewTot = toFiniteNum(acc.ew_total_count) ?? 0;
+  const ewPreEff = toFiniteNum(acc.ew_pre_move_effective_count) ?? 0;
+  const ewPreTot = toFiniteNum(acc.ew_pre_move_total_count) ?? 0;
+
+  const isInsufficient = String(acc.accuracy_status || "INSUFFICIENT_DATA").toUpperCase() === "INSUFFICIENT_DATA";
+  const dirAccVal = !isInsufficient && toFiniteNum(acc.indep_accuracy_pct) !== null
+    ? fmtNum(acc.indep_accuracy_pct, 1, "%")
+    : "N/A";
+  const dirAccSub = isInsufficient
+    ? `Need ${Math.round(minIndep)} indep 12h evals (now ${Math.round(indepEval)})`
+    : `${Math.round(indepOk)}/${Math.round(indepEval)} indep 12h`;
+
+  const ewRateVal = !isInsufficient && toFiniteNum(acc.ew_hit_rate_pct) !== null
+    ? fmtNum(acc.ew_hit_rate_pct, 1, "%")
+    : "N/A";
+
+  const epAccVal = epEval >= minIndep && toFiniteNum(acc.episode_accuracy_pct) !== null
+    ? fmtNum(acc.episode_accuracy_pct, 1, "%")
+    : "N/A";
 
   setHtml(
     "accuracyStrip",
     `
       <div class="acc-card">
-        <div class="acc-label">Evaluated (12h)</div>
-        <div class="acc-val">${escapeHtml(fmtInt(acc.evaluated_count, "0"))}</div>
-      </div>
-      <div class="acc-card">
         <div class="acc-label">Pending (12h)</div>
         <div class="acc-val">${escapeHtml(fmtInt(acc.pending_count, "0"))}</div>
+        <div class="acc-sub muted">Rolling 15m queue</div>
       </div>
       <div class="acc-card">
-        <div class="acc-label">Direction Accuracy</div>
-        <div class="acc-val">${escapeHtml(dirAcc)}</div>
+        <div class="acc-label">Evaluated (v2)</div>
+        <div class="acc-val">${escapeHtml(fmtInt(acc.evaluated_count, "0"))}</div>
+        <div class="acc-sub muted">Unavail: ${escapeHtml(fmtInt(acc.unavailable_count, "0"))}</div>
       </div>
       <div class="acc-card">
+        <div class="acc-label">Correct (Rolling)</div>
+        <div class="acc-val pos">${escapeHtml(fmtInt(acc.correct_count, "0"))}</div>
+        <div class="acc-sub muted">Overlapping 15m</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Incorrect (Rolling)</div>
+        <div class="acc-val neg">${escapeHtml(fmtInt(acc.wrong_count, "0"))}</div>
+        <div class="acc-sub muted">Overlapping 15m</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Independent (12h)</div>
+        <div class="acc-val">${escapeHtml(fmtInt(indepEval, "0"))} / ${escapeHtml(fmtInt(minIndep, "10"))}</div>
+        <div class="acc-sub muted">${Math.round(indepOk)} ok • ${Math.round(indepBad)} wrong</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Episodes (${Math.round(epEval)}/${Math.round(epTot)})</div>
+        <div class="acc-val">${escapeHtml(epAccVal)}</div>
+        <div class="acc-sub muted">${Math.round(epOk)} ok • ${Math.round(epBad)} wrong</div>
+      </div>
+      <div class="acc-card acc-card-wide">
+        <div class="acc-label">Live Accuracy (Gated)</div>
+        <div class="acc-val-row">
+          <span class="acc-val">${escapeHtml(dirAccVal)}</span>
+          <span class="badge ${statusMeta.cls}">${escapeHtml(statusMeta.label)}</span>
+        </div>
+        <div class="acc-sub muted">${escapeHtml(dirAccSub)}</div>
+      </div>
+      <div class="acc-card acc-card-wide">
         <div class="acc-label">Early Warn Hit Rate</div>
-        <div class="acc-val">${escapeHtml(ewRate)}</div>
-      </div>
-      <div class="acc-card">
-        <div class="acc-label">Avg Time to ±1%</div>
-        <div class="acc-val">${escapeHtml(leadStr)}</div>
-      </div>
-      <div class="acc-card">
-        <div class="acc-label">Avg Div Episode</div>
-        <div class="acc-val">${escapeHtml(divStr)}</div>
+        <div class="acc-val">${escapeHtml(ewRateVal)}</div>
+        <div class="acc-sub muted">${Math.round(ewEff)}/${Math.round(ewTot)} all • ${Math.round(ewPreEff)}/${Math.round(ewPreTot)} pre-move</div>
       </div>
     `
+  );
+
+  const legEval = toFiniteNum(acc.legacy_v1_evaluated_count) ?? 0;
+  const legOk = toFiniteNum(acc.legacy_v1_correct_count) ?? 0;
+  const legBad = toFiniteNum(acc.legacy_v1_wrong_count) ?? 0;
+  setText(
+    "accuracyMetaLine",
+    `Model Filter: ${acc.model_version_filter || "v2.0-wilder"} (rolling 15m rows overlap up to 48× on a 12h horizon; headline accuracy requires ≥${Math.round(minIndep)} independent 12h-spaced evaluations). ` +
+    `Excluded legacy v1 rows: ${Math.round(legEval)} eval (${Math.round(legOk)} ok / ${Math.round(legBad)} wrong). ` +
+    `Avg time to ±1%: ${fmtNum(acc.avg_lead_minutes, 0, "m")} • Avg div episode: ${fmtNum(acc.avg_divergence_min, 0, "m")}.`
   );
 
   const rz = acc.by_risk_level && typeof acc.by_risk_level === "object" ? acc.by_risk_level : {};
@@ -559,8 +621,36 @@ function renderAccuracyStrip() {
         const z = rz[zone] || {};
         const tot = toFiniteNum(z.total) ?? 0;
         const cor = toFiniteNum(z.correct) ?? 0;
-        const pct = tot > 0 ? `${Math.round((cor / tot) * 100)}% (${Math.round(cor)}/${Math.round(tot)})` : `— (0)`;
-        return `<div class="rz-card"><span class="muted">${escapeHtml(zone)} Zone</span><strong>${escapeHtml(pct)}</strong></div>`;
+        const wrg = toFiniteNum(z.wrong) ?? 0;
+        const pend = toFiniteNum(z.pending) ?? 0;
+        const indepT = toFiniteNum(z.indep_total) ?? 0;
+        const accPct = toFiniteNum(z.accuracy_pct);
+        const pctLabel = accPct !== null ? `${accPct.toFixed(1)}%` : "N/A";
+        return `
+          <div class="rz-card">
+            <span class="muted">${escapeHtml(zone)}</span>
+            <strong>${escapeHtml(pctLabel)} <span class="muted">(${Math.round(cor)}✓/${Math.round(wrg)}✗ • ${Math.round(tot)}ev/${Math.round(pend)}p • ${Math.round(indepT)}ind)</span></strong>
+          </div>
+        `;
+      })
+      .join("")
+  );
+
+  const cs = acc.by_comparison_state && typeof acc.by_comparison_state === "object" ? acc.by_comparison_state : {};
+  setHtml(
+    "compStateStrip",
+    ["ALIGNED", "EARLY_WARNING", "LAGGING", "DIVERGING"]
+      .map((key) => {
+        const item = cs[key] || {};
+        const tot = toFiniteNum(item.total) ?? 0;
+        const ev = toFiniteNum(item.evaluated) ?? 0;
+        const cor = toFiniteNum(item.correct) ?? 0;
+        return `
+          <div class="rz-card">
+            <span class="muted">${escapeHtml(humanizeEnum(key))}</span>
+            <strong>${Math.round(tot)} <span class="muted">(${Math.round(cor)}/${Math.round(ev)} eval)</span></strong>
+          </div>
+        `;
       })
       .join("")
   );
@@ -822,32 +912,65 @@ function pdRiskBadge(riskRaw) {
 function renderPredump() {
   const ps = state.predumpState;
   const pa = state.predumpAccuracy || {};
+  const det = ps?.details && typeof ps.details === "object" ? ps.details : {};
+  const bt = det.backtest_ref && typeof det.backtest_ref === "object" ? det.backtest_ref : null;
+  const pdStatusMeta = fmtAccuracyStatus(pa.accuracy_status);
+  const pdInsufficient = String(pa.accuracy_status || "INSUFFICIENT_DATA").toUpperCase() === "INSUFFICIENT_DATA";
+  const pdEval = toFiniteNum(pa.evaluated_count) ?? 0;
+  const pdMin = toFiniteNum(pa.min_eval_sample) ?? 10;
+  const prec3 = !pdInsufficient && toFiniteNum(pa.precision_3pct_24h) !== null
+    ? fmtNum(pa.precision_3pct_24h, 1, "%")
+    : "N/A";
+  const prec5 = !pdInsufficient && toFiniteNum(pa.precision_5pct_24h) !== null
+    ? fmtNum(pa.precision_5pct_24h, 1, "%")
+    : "N/A";
 
   setHtml(
     "predumpAccStrip",
     `
       <div class="acc-card">
-        <div class="acc-label">Live Evaluated (24h)</div>
-        <div class="acc-val">${escapeHtml(fmtInt(pa.evaluated_count, "0"))}</div>
-      </div>
-      <div class="acc-card">
-        <div class="acc-label">Pending (24h)</div>
+        <div class="acc-label">Live Pending (24h)</div>
         <div class="acc-val">${escapeHtml(fmtInt(pa.pending_count, "0"))}</div>
       </div>
       <div class="acc-card">
+        <div class="acc-label">Live Evaluated (24h)</div>
+        <div class="acc-val">${escapeHtml(fmtInt(pdEval, "0"))}</div>
+        <div class="acc-sub muted">Unavail: ${escapeHtml(fmtInt(pa.unavailable_count, "0"))}</div>
+      </div>
+      <div class="acc-card">
+        <div class="acc-label">Correct / Incorrect (-3%)</div>
+        <div class="acc-val"><span class="pos">${escapeHtml(fmtInt(pa.correct_3pct_count, "0"))}</span> / <span class="neg">${escapeHtml(fmtInt(pa.incorrect_3pct_count, "0"))}</span></div>
+      </div>
+      <div class="acc-card">
         <div class="acc-label">Live -3% Precision</div>
-        <div class="acc-val">${escapeHtml(fmtNum(pa.precision_3pct_24h, 1, "%"))}</div>
+        <div class="acc-val-row">
+          <span class="acc-val">${escapeHtml(prec3)}</span>
+          <span class="badge ${pdStatusMeta.cls}">${escapeHtml(pdStatusMeta.label)}</span>
+        </div>
+        <div class="acc-sub muted">-5%: ${escapeHtml(prec5)} • Need ≥${Math.round(pdMin)} eval</div>
       </div>
       <div class="acc-card">
-        <div class="acc-label">Avg 24h Max DD</div>
-        <div class="acc-val">${escapeHtml(fmtPct(pa.avg_dd_24h, 2))}</div>
-      </div>
-      <div class="acc-card">
-        <div class="acc-label">41d Backtest ≥45</div>
-        <div class="acc-val">60.7%</div>
+        <div class="acc-label">Live Avg 24h Max DD</div>
+        <div class="acc-val">${escapeHtml(pdEval > 0 ? fmtPct(pa.avg_dd_24h, 2) : "N/A")}</div>
+        <div class="acc-sub muted">Ret 24h: ${escapeHtml(pdEval > 0 ? fmtPct(pa.avg_ret_24h, 2) : "N/A")}</div>
       </div>
     `
   );
+
+  if (bt && toFiniteNum(bt.bars) !== null) {
+    const s45 = bt.score_ge_45 || {};
+    const s20 = bt.score_ge_20 || {};
+    setText(
+      "predumpBacktestNote",
+      `DB Pre-Live Backtest (${fmtInt(bt.days)}d, n=${fmtInt(bt.bars)} finalized closed 1h bars, strictly separate from live): ` +
+      `Baseline -3% 24h ${fmtNum(bt.baseline_3pct_24h, 1, "%")} | ` +
+      `score ≥20: ${fmtNum(s20.prec_3pct_24h, 1, "%")} (${fmtInt(s20.hits_3pct)}/${fmtInt(s20.n)}) | ` +
+      `score ≥45: ${fmtNum(s45.prec_3pct_24h, 1, "%")} (${fmtInt(s45.hits_3pct)}/${fmtInt(s45.n)}). ` +
+      `${bt.note || ""}`
+    );
+  } else {
+    setText("predumpBacktestNote", "Pre-live backtest reference unavailable.");
+  }
 
   if (!ps) {
     setText("predumpBarTag", "1h Bar: —");
@@ -862,9 +985,12 @@ function renderPredump() {
   const scoreNum = toFiniteNum(ps.pre_dump_score);
   const clamped = scoreNum !== null ? Math.max(0, Math.min(100, scoreNum)) : 0;
   const rbMeta = pdRiskBadge(ps.risk_level);
-  const det = ps.details && typeof ps.details === "object" ? ps.details : {};
+  const barMs = Date.parse(ps.last_1h_bar_time);
+  const isBarStale = (Number.isFinite(barMs) && Date.now() - barMs > STALE_1H_BAR_MS) || det.data_stale === true;
+  const finTag = det.ingest_finalized === true ? " • finalized" : "";
+  const staleTag = isBarStale ? " • STALE" : "";
 
-  setText("predumpBarTag", `1h Bar: ${fmtTimeBDT(ps.last_1h_bar_time)} (${ps.model_version || "v1.0-predump"})`);
+  setText("predumpBarTag", `1h Bar: ${fmtTimeBDT(ps.last_1h_bar_time)} (${ps.model_version || "v1.0-predump"}${finTag}${staleTag})`);
   setText("predumpScoreVal", scoreNum !== null ? String(Math.round(clamped)) : "—");
   const rb = document.getElementById("predumpRiskBadge");
   if (rb) {
@@ -877,27 +1003,35 @@ function renderPredump() {
     fill.style.width = `${clamped}%`;
   }
 
+  const vRef = bt?.vol_climax || null;
+  const dRef = bt?.rsi_div || null;
+  const wRef = bt?.wick_rej || null;
+  const fmtBtRef = (r) => {
+    if (!r || toFiniteNum(r.n) === null) return "Pre-live backtest: —";
+    return `Pre-live: ${fmtNum(r.prec_3pct_24h, 1, "%")} (${fmtInt(r.hits_3pct)}/${fmtInt(r.n)}) • ${fmtNum(r.avg_hrs_to_peak, 1, "h")} to peak / ${fmtNum(r.avg_hrs_to_3pct, 1, "h")} to -3%`;
+  };
+
   const inds = [
     {
       name: "Volume Climax",
       pts: "+45",
       active: ps.vol_climax === true,
       meta: `RVOL ${fmtNum(det.rvol_20, 2, "x")} • RSI ${fmtNum(det.wilder_rsi_14, 1)}`,
-      ref: "Backtest: 59.3% (-3% 24h)",
+      ref: fmtBtRef(vRef),
     },
     {
       name: "RSI Bearish Div",
       pts: "+35",
       active: ps.rsi_bear_div === true,
       meta: `RSI ${fmtNum(det.wilder_rsi_14, 1)} vs ${fmtNum(det.div_prior_rsi, 1)} (hi ${fmtPrice(det.div_prior_high)})`,
-      ref: "Backtest: 2.8h avg lead",
+      ref: fmtBtRef(dRef),
     },
     {
       name: "Upper-Wick Rej",
       pts: "+20",
       active: ps.upper_wick_rej === true,
       meta: `Wick ${fmtNum(det.upper_wick_pct, 1, "%")} • Close pos ${fmtNum(det.close_pos_pct, 1, "%")}`,
-      ref: "Backtest: 2.0h avg lead",
+      ref: fmtBtRef(wRef),
     },
   ];
 
@@ -922,7 +1056,7 @@ function renderPredump() {
   if (!state.predumpEvents.length) {
     setHtml(
       "predumpEventsBody",
-      `<tr><td colspan="10" class="muted center">No closed 1h bars have scored ≥ 20 since deployment (forward-only tracking).</td></tr>`
+      `<tr><td colspan="10" class="muted center">No finalized closed 1h bars have scored ≥ 20 since deployment (forward-only tracking).</td></tr>`
     );
     return;
   }
